@@ -35,7 +35,10 @@ const plugin = {
 
       try {
         const text = await buildContext(ctx, event.sessionID, options, snapshots, pathCache)
-        if (text) event.system.push({ type: "text", text })
+        if (text) {
+          event.system.push({ type: "text", text })
+          log.debug(`注入 session=${event.sessionID} chars=${text.length}`)
+        }
       } catch (error) {
         // 注入失败不能阻断模型请求（FR-3.10）。
         log.error(`注入失败：${errorMessage(error)}`)
@@ -138,7 +141,10 @@ async function buildContext(
     }
   }
 
-  if (snapshot && snapshot.mtimeMs === mtimeMs) return snapshot.text
+  if (snapshot && snapshot.mtimeMs === mtimeMs) {
+    log.debug(`快照命中 session=${sessionID} mtime=${mtimeMs} chars=${snapshot.text.length}`)
+    return snapshot.text
+  }
 
   let memoryText: string | undefined
   let state: MemoryState = "ok"
@@ -161,6 +167,7 @@ async function buildContext(
   )
 
   snapshots.set(sessionID, { text, mtimeMs, builtAt: Date.now() })
+  log.debug(`快照重建 session=${sessionID} state=${state} mtime=${mtimeMs} chars=${text.length}`)
   return text
 }
 

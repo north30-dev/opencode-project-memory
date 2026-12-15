@@ -42,7 +42,7 @@ npx prettier --check .     # 格式检查；docs/ 在 .prettierignore 中
 - `ctx.event.subscribe({ types, signal })` 返回 `AsyncIterable`，需后台消费并在 cleanup 中 abort。
 - `ctx` 没有 `log`；统一走 `src/log.ts`，`OPENCODE_PROJECT_MEMORY_DEBUG=1` 打开 debug。
 - `Plugin.define(p)` 只是 `return p`；入口用 `import type` + `satisfies Plugin.Plugin`，不要把 `@opencode/plugin` 改成值导入（会把它和 221 个传递依赖变成用户的安装成本）。
-- 仍未验证：插件重载行为、TS 源码直出在目标版本是否可加载（design.md 附录 B 的 V6/V7）。
+- 已在 OpenCode 2.5.1 实测：本地目录插件加载、TS 源码直出、源文件改动触发插件重载；`context` 注入、`memory` 命名空间工具、`/memory-init` 与 `/memory-consolidate` 均可用（design.md 附录 B 的 V6/V7）。
 
 ## 硬性约束（容易踩错）
 

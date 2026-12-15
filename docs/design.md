@@ -790,8 +790,8 @@ function createHarness() {
 | V3 | 工具 `execute` 返回值形状（`{ content }` vs 数组） | 单测 + 手动调用 | 按官方 `Tool.Content` schema 调整 |
 | V4 | `editor.namespace` + `options.codemode` 的最终工具名 | `ctx.tool.list()` 打印 | 去掉 namespace，工具名直接用 `memory_append` |
 | V5 | `ctx.app.version` 是否存在 | 打印 `ctx` 的 key | 跳过版本守卫，改为 README 声明 |
-| V6 | 本地目录插件在全局 `plugins/` 下的发现与重载行为 | `touch index.ts` 观察日志 | 改用配置里的 `file://` 绝对路径 |
-| V7 | TS 源码直出在目标版本是否可加载 | 全新目录安装测试 | 加 `tsc` 构建，`exports` 指向 `dist` |
+| V6 | 本地目录插件在全局 `plugins/` 下的发现与重载行为（2.5.1 已验证：配置绝对目录 + watcher 重载） | `touch index.ts` 观察日志 | 改用配置里的 `file://` 绝对路径 |
+| V7 | TS 源码直出在目标版本是否可加载（2.5.1 已验证） | 全新目录安装测试 | 加 `tsc` 构建，`exports` 指向 `dist` |
 
 ---
 
