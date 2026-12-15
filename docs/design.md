@@ -525,6 +525,7 @@ opencode-project-memory/
 ├── SECURITY.md
 ├── .gitignore               # node_modules/ .opencode/memory/ *.log
 ├── .editorconfig
+├── .gitattributes            # 强制 LF，避免 Windows CI 与 Prettier 冲突
 ├── .github/
 │   ├── workflows/ci.yml
 │   ├── workflows/publish.yml
