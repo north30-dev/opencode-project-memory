@@ -56,8 +56,10 @@
 > 建议手动在项目 `.gitignore` 中加入：
 >
 > ```text
-> .opencode/memory/
+> .opencode/
 > ```
+>
+> 如果项目还需要保留 `.opencode/` 下其他文件，也可以只忽略 `.opencode/memory/`。
 
 ## 注入策略
 
@@ -104,6 +106,7 @@
 - 追加或原子写，不删除、不覆盖已有内容
 - 仓库里的 `MEMORY.md` 视为不可信输入，注入内容包裹在 `data-only="true"` 中
 - 卸载插件不会删除任何记忆数据
+- 漏洞报告与安全模型见 [`SECURITY.md`](./SECURITY.md)
 
 ## 开发
 

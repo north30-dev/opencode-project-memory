@@ -4,7 +4,7 @@
 |---|---|
 | 文档版本 | v1.1 |
 | 日期 | 2026-12-15 |
-| 状态 | 已确认（实现中） |
+| 状态 | 已实现 |
 | 目标版本 | 0.1.0 |
 | 关联文档 | [方案设计](./design.md) |
 
@@ -162,7 +162,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | ID | 需求 | 优先级 |
 |---|---|---|
 | FR-5.1 | `/memory-init`：幂等创建 `MEMORY.md`（模板骨架）与当天 daily；已存在则不覆盖 | P0 |
-| FR-5.2 | `/memory-init` 检测到 `.gitignore` 缺少 `.opencode/memory/` 时给出提示（默认不自动修改） | P1 |
+| FR-5.2 | `/memory-init` 检测到 `.gitignore` 未忽略 `.opencode/memory/`（含已忽略整个 `.opencode/`）时给出提示（默认不自动修改） | P1 |
 | FR-5.3 | `/memory-consolidate [days]`：让 AI 读取最近 N 天 daily，合并去重改写 `MEMORY.md` | P1 |
 | FR-5.4 | `days` 默认 7，上限 90；非法值回落默认值并说明 | P1 |
 | FR-5.5 | 无日志时不产生任何写入，仅回复"无可整理内容" | P1 |

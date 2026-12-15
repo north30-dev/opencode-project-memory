@@ -4,7 +4,7 @@
 |---|---|
 | 文档版本 | v1.1 |
 | 日期 | 2026-12-15 |
-| 状态 | 已确认（实现中） |
+| 状态 | 已实现 |
 | 目标版本 | 0.1.0 |
 | 关联文档 | [需求文档](./requirements.md) |
 
@@ -340,8 +340,8 @@ export default plugin
 3. MEMORY.md 不存在 → writeAtomic(模板)
 4. 当天 daily 不存在 → writeAtomic("# <date>\n")
 5. 检查 .gitignore（项目根）
-   ├─ 含 ".opencode/memory/" → 结束
-   ├─ 不含且 autoGitignore=true → 追加一行
+   ├─ 含 ".opencode/memory/" 或 ".opencode/" → 结束
+   ├─ 不含且 autoGitignore=true → 追加 ".opencode/memory/" 一行
    └─ 不含且 autoGitignore=false → 在回复中提示用户手动添加
 6. 返回创建/跳过清单
 ```

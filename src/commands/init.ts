@@ -52,9 +52,10 @@ async function ensureGitignore(paths: MemoryPaths, options: MemoryOptions): Prom
     return `警告：无法读取 ${gitignore}（${errorMessage(error)}）`
   }
 
-  const hasEntry = (current ?? "")
-    .split(/\r?\n/)
-    .some((line) => /^\/?\.opencode\/memory\/?$/.test(line.trim()))
+  const hasEntry = (current ?? "").split(/\r?\n/).some((line) => {
+    const normalized = line.trim().replace(/^\/+/, "").replace(/\/+$/, "")
+    return normalized === ".opencode" || normalized === ".opencode/memory"
+  })
 
   if (hasEntry) return "已忽略 .opencode/memory/"
 
