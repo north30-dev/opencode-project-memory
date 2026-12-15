@@ -202,7 +202,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 
 | ID | 需求 | 指标 |
 |---|---|---|
-| NFR-1 | 零运行时依赖 | 除 `@opencode/plugin` 外无 `dependencies`；不引入向量库、嵌入模型、数据库 |
+| NFR-1 | 零运行时依赖 | 无 `dependencies`（`@opencode/plugin` 仅作类型检查的 devDependency）；不引入向量库、嵌入模型、数据库 |
 | NFR-2 | 无网络请求 | 代码中不得出现 `fetch` / `http` / `net` 调用 |
 | NFR-3 | 包体积 | 解压后 < 50 KB |
 | NFR-4 | 跨平台 | Linux / macOS / Windows 均可加载；路径处理不依赖 `/` 硬编码 |

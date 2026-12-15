@@ -247,10 +247,11 @@ class SnapshotStore {
 ### 4.6 `index.ts` 装配
 
 ```ts
-export default Plugin.define({
+import type { Plugin } from "@opencode/plugin"
+
+const plugin = {
   id: "project.memory",
-  async setup(ctx) {
-    assertOpenCodeVersion(ctx)          // FR-8.3 / NFR-7
+  async setup(ctx: Plugin.Context) {
     const options = parseOptions(ctx.options)
 
     const snapshots = new SnapshotStore()
@@ -295,8 +296,12 @@ export default Plugin.define({
 
     return () => snapshots.clear()
   },
-})
+} satisfies Plugin.Plugin
+
+export default plugin
 ```
+
+> `Plugin.define` 的实现只是 `return plugin`（已核对 2.5.1）；入口只用 `import type` 取类型并在运行时导出普通对象，这样 `@opencode/plugin` 只需放在 `devDependencies`，用户安装本包时不会解析或下载它。**不要改回值导入**，否则会重新带回 221 个传递依赖。
 
 > 工具名 `append` + 命名空间 `memory` → 直接调用名为 `memory_append`，Code Mode 下为 `tools.memory.append(...)`。
 >
@@ -549,8 +554,8 @@ opencode-project-memory/
   "exports": { ".": "./src/index.ts" },
   "types": "./src/index.ts",
   "files": ["src", "README.md", "LICENSE", "CHANGELOG.md"],
-  "dependencies": { "@opencode/plugin": "^2.5.0" },
   "devDependencies": {
+    "@opencode/plugin": "^2.5.0",
     "typescript": "^5.9.0",
     "@types/bun": "^1.3.0",
     "prettier": "^3.10.0"
@@ -568,7 +573,7 @@ opencode-project-memory/
 说明：
 
 - `exports` 直指 TS 源码（D9）；若加载异常，改为 `dist/index.js` 并加 `build` 脚本；
-- `@opencode/plugin` 用 caret range，不用 `latest`（避免装到破坏性版本）；
+- 运行时零依赖：`@opencode/plugin` 只作为 `devDependencies`，入口用 `import type` + `satisfies Plugin.Plugin`；保留 caret range，不用 `latest`（避免装到破坏性版本）；
 - `files` 白名单保证不发布 `test/`、`docs/`、`.github/`；
 - 版本守卫：`setup()` 内比较 `ctx.app.version` 与最低支持版本。
 

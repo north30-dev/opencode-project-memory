@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises"
-import { Plugin } from "@opencode/plugin"
+import type { Plugin } from "@opencode/plugin"
 import { registerConsolidateCommand } from "./commands/consolidate.ts"
 import { registerInitCommand } from "./commands/init.ts"
 import { buildInjection } from "./instructions.ts"
@@ -22,10 +22,10 @@ interface AppendInput {
   readonly date?: unknown
 }
 
-export default Plugin.define({
+const plugin = {
   id: PLUGIN_ID,
 
-  async setup(ctx) {
+  async setup(ctx: Plugin.Context) {
     const options = parseOptions(ctx.options)
     const snapshots = new SnapshotStore()
     const pathCache = new Map<string, MemoryPaths>()
@@ -110,7 +110,9 @@ export default Plugin.define({
       snapshots.clear()
     }
   },
-})
+} satisfies Plugin.Plugin
+
+export default plugin
 
 async function buildContext(
   ctx: Plugin.Context,

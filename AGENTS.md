@@ -10,7 +10,7 @@
 └── daily/YYYY-MM-DD.md    # 按需读取的日志，从不注入
 ```
 
-**当前状态：骨架已实现，CI 已添加，未发布。** `src/`、`test/`、`.github/workflows/ci.yml` 已就绪；还没有 SECURITY.md 与 publish 流程。发布名不能用无 scope 的 `opencode-project-memory`（已被一个 V1 包占用，且该包在 OpenCode 2.x 下不可用）。
+**当前状态：骨架已实现，CI 已通过，零运行时依赖，未发布。** `src/`、`test/`、`.github/workflows/ci.yml` 已就绪；还没有 SECURITY.md 与 publish 流程。发布名不能用无 scope 的 `opencode-project-memory`（已被一个 V1 包占用，且该包在 OpenCode 2.x 下不可用）。
 
 ## 事实来源
 
@@ -40,7 +40,8 @@ npx prettier --check .     # 格式检查；docs/ 在 .prettierignore 中
 - `ctx.command.transform(editor => editor.add({ name, description, execute }))`，命令名不带 `/`。
 - 命令结果用 `ctx.session.synthetic(...)`（不触发模型）；需要模型动手时用 `ctx.session.prompt(...)`。
 - `ctx.event.subscribe({ types, signal })` 返回 `AsyncIterable`，需后台消费并在 cleanup 中 abort。
-- **`ctx` 没有 `log`**；统一走 `src/log.ts`，`OPENCODE_PROJECT_MEMORY_DEBUG=1` 打开 debug。
+- `ctx` 没有 `log`；统一走 `src/log.ts`，`OPENCODE_PROJECT_MEMORY_DEBUG=1` 打开 debug。
+- `Plugin.define(p)` 只是 `return p`；入口用 `import type` + `satisfies Plugin.Plugin`，不要把 `@opencode/plugin` 改成值导入（会把它和 221 个传递依赖变成用户的安装成本）。
 - 仍未验证：插件重载行为、TS 源码直出在目标版本是否可加载（design.md 附录 B 的 V6/V7）。
 
 ## 硬性约束（容易踩错）
