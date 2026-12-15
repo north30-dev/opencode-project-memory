@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@north30-dev/opencode-project-memory",
+  "version": "0.1.0",
+  "description": "Project-scoped markdown memory for OpenCode: MEMORY.md injected, daily logs on demand",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "bun test && tsc --noEmit && prettier --check ."
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.5.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "prettier": "^3.10.0",
+    "typescript": "^5.9.0"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "memory",
+    "markdown",
+    "agents",
+    "context"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/north30-dev/opencode-project-memory.git"
+  },
+  "homepage": "https://github.com/north30-dev/opencode-project-memory#readme",
+  "bugs": {
+    "url": "https://github.com/north30-dev/opencode-project-memory/issues"
+  },
+  "opencode": {
+    "type": "plugin"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

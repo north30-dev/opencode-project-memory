@@ -1,0 +1,7 @@
+node_modules/
+.opencode/memory/
+*.log
+.DS_Store
+coverage/
+dist/
+.idea/
