@@ -1,4 +1,3 @@
-import { stat } from "node:fs/promises"
 import type { Plugin } from "@opencode/plugin"
 import { registerConsolidateCommand } from "./commands/consolidate.ts"
 import { registerInitCommand } from "./commands/init.ts"
@@ -6,15 +5,14 @@ import { buildInjection } from "./instructions.ts"
 import type { MemoryState } from "./instructions.ts"
 import { errorMessage, log } from "./log.ts"
 import { assertDateAllowed, todayLocal } from "./memory/date.ts"
-import { buildDigest } from "./memory/digest.ts"
 import { MemoryPathError, resolveMemoryPaths } from "./memory/paths.ts"
 import type { MemoryPaths } from "./memory/paths.ts"
-import { SnapshotStore } from "./memory/snapshot.ts"
-import { appendDaily, isErrno, readFileSafe } from "./memory/store.ts"
+import { appendDaily, readFileSafe } from "./memory/store.ts"
 import type { MemoryOptions } from "./options.ts"
 import { parseOptions } from "./options.ts"
 
 const PLUGIN_ID = "project.memory"
+const MEMORY_INSTRUCTION_KEY = "project-memory"
 
 interface AppendInput {
   readonly target?: unknown
@@ -22,25 +20,66 @@ interface AppendInput {
   readonly date?: unknown
 }
 
+type InjectFn = (sessionID: string) => Promise<void>
+
 const plugin = {
   id: PLUGIN_ID,
 
   async setup(ctx: Plugin.Context) {
     const options = parseOptions(ctx.options)
-    const snapshots = new SnapshotStore()
     const pathCache = new Map<string, MemoryPaths>()
+    const injected = new Set<string>()
+    const pending = new Map<string, Promise<void>>()
 
+    const inject: InjectFn = (sessionID) => {
+      if (injected.has(sessionID)) return Promise.resolve()
+      const existing = pending.get(sessionID)
+      if (existing) return existing
+
+      const task = injectSessionMemory(ctx, sessionID, pathCache)
+        .then((didInject) => {
+          if (didInject) injected.add(sessionID)
+        })
+        .catch((error) => {
+          // 注入失败不能阻断会话（FR-3.10）。
+          log.error(`注入失败：${errorMessage(error)}`)
+        })
+        .finally(() => {
+          pending.delete(sessionID)
+        })
+      pending.set(sessionID, task)
+      return task
+    }
+
+    // 正常路径下会话创建事件已经完成注入；这里兜底处理旧会话/加载竞态。
     await ctx.session.hook("context", async (event) => {
-      if (options.injectMode === "off") return
+      const { sessionID } = event
+      if (injected.has(sessionID)) return
+
+      const inFlight = pending.get(sessionID)
+      if (inFlight) {
+        await inFlight
+        if (injected.has(sessionID)) return
+      }
 
       try {
-        const text = await buildContext(ctx, event.sessionID, options, snapshots, pathCache)
-        if (text) {
-          event.system.push({ type: "text", text })
-          log.debug(`注入 session=${event.sessionID} chars=${text.length}`)
+        if (await hasMemoryInstruction(ctx, sessionID)) {
+          injected.add(sessionID)
+          return
         }
+
+        const text = await buildSessionInjection(ctx, sessionID, pathCache)
+        if (!text) return
+
+        try {
+          await putMemoryInstruction(ctx, sessionID, text)
+          injected.add(sessionID)
+        } catch (error) {
+          log.error(`写入会话注入失败：${errorMessage(error)}`)
+        }
+        event.system.push({ type: "text", text })
+        log.debug(`兜底注入 session=${sessionID} chars=${text.length}`)
       } catch (error) {
-        // 注入失败不能阻断模型请求（FR-3.10）。
         log.error(`注入失败：${errorMessage(error)}`)
       }
     })
@@ -88,7 +127,6 @@ const plugin = {
             assertDateAllowed(date)
 
             const entry = await appendDaily(paths.dailyFile(date), date, input.content, new Date())
-            snapshots.invalidate(tool.sessionID)
             log.debug(`append ${paths.dailyFile(date)}: ${entry}`)
             return { content: `已追加到 ${paths.dailyFile(date)}` }
           } catch (error) {
@@ -100,89 +138,79 @@ const plugin = {
     })
 
     await registerInitCommand(ctx, options)
-    await registerConsolidateCommand(ctx, options)
+    await registerConsolidateCommand(ctx)
 
     const controller = new AbortController()
-    void watchSessions(ctx, controller.signal, pathCache, snapshots)
+    void watchSessions(ctx, controller.signal, pathCache, injected, pending, inject)
 
-    log.info(`已加载 (id=${PLUGIN_ID}, injectMode=${options.injectMode})`)
+    log.info(`已加载 (id=${PLUGIN_ID})`)
 
     return () => {
       controller.abort()
       pathCache.clear()
-      snapshots.clear()
+      injected.clear()
+      pending.clear()
     }
   },
 } satisfies Plugin.Plugin
 
 export default plugin
 
-async function buildContext(
+async function injectSessionMemory(
   ctx: Plugin.Context,
   sessionID: string,
-  options: MemoryOptions,
-  snapshots: SnapshotStore,
+  pathCache: Map<string, MemoryPaths>,
+): Promise<boolean> {
+  const text = await buildSessionInjection(ctx, sessionID, pathCache)
+  if (!text) return false
+
+  await putMemoryInstruction(ctx, sessionID, text)
+  log.debug(`会话启动注入 session=${sessionID} chars=${text.length}`)
+  return true
+}
+
+async function buildSessionInjection(
+  ctx: Plugin.Context,
+  sessionID: string,
   pathCache: Map<string, MemoryPaths>,
 ): Promise<string | undefined> {
   const paths = await getPaths(ctx, sessionID, pathCache)
   if (!paths) return undefined
 
-  const snapshot = snapshots.get(sessionID)
-  let mtimeMs: number
-
-  try {
-    mtimeMs = (await stat(paths.memoryFile)).mtimeMs
-  } catch (error) {
-    if (isErrno(error, "ENOENT")) {
-      mtimeMs = 0
-    } else {
-      log.error(`无法读取 ${paths.memoryFile} 的 mtime：${errorMessage(error)}`)
-      return buildInjection(undefined, "error")
-    }
-  }
-
-  if (snapshot && snapshot.mtimeMs === mtimeMs) {
-    log.debug(`快照命中 session=${sessionID} mtime=${mtimeMs} chars=${snapshot.text.length}`)
-    return snapshot.text
-  }
-
   let memoryText: string | undefined
   let state: MemoryState = "ok"
 
-  if (mtimeMs === 0) {
-    state = "missing"
-  } else {
-    try {
-      memoryText = await readFileSafe(paths.memoryFile)
-      if (memoryText === undefined) state = "missing"
-    } catch (error) {
-      log.error(`读取 ${paths.memoryFile} 失败：${errorMessage(error)}`)
-      state = "error"
-    }
+  try {
+    memoryText = await readFileSafe(paths.memoryFile)
+    if (memoryText === undefined) state = "missing"
+  } catch (error) {
+    log.error(`读取 ${paths.memoryFile} 失败：${errorMessage(error)}`)
+    state = "error"
   }
 
-  const text = buildInjection(
-    memoryText === undefined ? undefined : selectMemoryText(memoryText, options),
-    state,
-  )
-
-  snapshots.set(sessionID, { text, mtimeMs, builtAt: Date.now() })
-  log.debug(`快照重建 session=${sessionID} state=${state} mtime=${mtimeMs} chars=${text.length}`)
-  return text
+  return buildInjection(memoryText, state)
 }
 
-function selectMemoryText(text: string, options: MemoryOptions): string {
-  const budget = options.maxInjectChars
-  const hardLimit = Math.ceil(budget * 1.2)
-
-  if (options.injectMode === "digest") return buildDigest(text, budget).slice(0, hardLimit)
-
-  if (options.injectMode === "auto" && text.length > budget) {
-    return buildDigest(text, budget).slice(0, hardLimit)
+async function hasMemoryInstruction(ctx: Plugin.Context, sessionID: string): Promise<boolean> {
+  try {
+    const entries = await ctx.session.instructions.entry.list({ sessionID })
+    return entries.some((entry) => entry.key === MEMORY_INSTRUCTION_KEY)
+  } catch (error) {
+    log.warn(`读取会话注入状态失败：${errorMessage(error)}`)
+    return false
   }
+}
 
-  // full 与 auto 未超预算：注入全文，但仍做硬截断，保证不会撑爆上下文。
-  return text.slice(0, hardLimit)
+async function putMemoryInstruction(
+  ctx: Plugin.Context,
+  sessionID: string,
+  text: string,
+): Promise<void> {
+  await ctx.session.instructions.entry.put({
+    sessionID,
+    key: MEMORY_INSTRUCTION_KEY,
+    value: text,
+  })
 }
 
 async function getPaths(
@@ -209,7 +237,9 @@ async function watchSessions(
   ctx: Plugin.Context,
   signal: AbortSignal,
   pathCache: Map<string, MemoryPaths>,
-  snapshots: SnapshotStore,
+  injected: Set<string>,
+  pending: Map<string, Promise<void>>,
+  inject: InjectFn,
 ): Promise<void> {
   try {
     for await (const event of ctx.event.subscribe({
@@ -218,7 +248,10 @@ async function watchSessions(
     })) {
       if (event.type === "session.deleted") {
         pathCache.delete(event.data.sessionID)
-        snapshots.invalidate(event.data.sessionID)
+        injected.delete(event.data.sessionID)
+        pending.delete(event.data.sessionID)
+      } else if (event.type === "session.created") {
+        await inject(event.data.sessionID)
       }
     }
   } catch (error) {

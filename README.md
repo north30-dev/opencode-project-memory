@@ -8,12 +8,12 @@
 
 ```text
 <项目根>/.opencode/memory/
-├── MEMORY.md              # 长期记忆，每次请求自动注入
+├── MEMORY.md              # 长期记忆，会话启动时注入一次
 └── daily/
     └── YYYY-MM-DD.md      # 每日日志，按需读取，不常驻上下文
 ```
 
-- **MEMORY.md**：跨会话仍然成立的约定、架构决策、踩过的坑、用户偏好。体量受预算约束，超预算时自动降级为 digest。
+- **MEMORY.md**：跨会话仍然成立的约定、架构决策、踩过的坑、用户偏好。会话启动时把全文写入该会话的 instructions，不设 3000 字符预算。
 - **daily/日期.md**：当天做了什么、为什么这么改。只追加、不注入，需要时由 AI 用 Read 读取。
 - 记忆目录**不进 Git**，不会污染提交历史，也不会上传到任何服务。
 
@@ -36,8 +36,6 @@
     {
       "package": "@north30-dev/opencode-project-memory",
       "options": {
-        "maxInjectChars": 3000,
-        "injectMode": "auto",
         "autoGitignore": false,
       },
     },
@@ -63,14 +61,10 @@
 
 ## 注入策略
 
-| injectMode     | 行为                                                |
-| -------------- | --------------------------------------------------- |
-| `auto`（默认） | 不超过 `maxInjectChars` 时注入全文，否则注入 digest |
-| `full`         | 始终注入全文（仍会做安全硬截断）                    |
-| `digest`       | 始终只注入“标题 + 每段首行”                         |
-| `off`          | 不注入；工具与命令仍可用                            |
-
-注入文本不包含时间戳、日期或随机值，同一会话内逐字节稳定，以命中前缀缓存。每个会话缓存一份快照，`MEMORY.md` 的 mtime 变化时自动重建。
+- 在 `session.created` 时读取 `MEMORY.md` 全文并写入该会话的 instruction（`session.instructions.entry.put`），同一会话不重复写入。
+- 旧会话或加载竞态由 `context` hook 兜底：发现会话还没有该 instruction 时补写一次并推送一次。
+- 不设 3000 字符预算，也不做 digest 摘要或截断；唯一上限是 OpenCode 对单条 instruction entry 的 256KB 限制。
+- 注入文本不包含时间戳、日期或随机值，同一会话内逐字节稳定，以命中前缀缓存。`MEMORY.md` 的修改在新建会话时生效。
 
 ## 工具
 
@@ -91,11 +85,9 @@
 
 ## 配置
 
-| 字段             | 类型    | 默认    | 说明                                            |
-| ---------------- | ------- | ------- | ----------------------------------------------- |
-| `maxInjectChars` | number  | 3000    | 注入预算；小于 200 会提升到 200，非法值回落默认 |
-| `injectMode`     | string  | `auto`  | `auto` / `full` / `digest` / `off`              |
-| `autoGitignore`  | boolean | `false` | `/memory-init` 是否自动追加 `.opencode/memory/` |
+| 字段            | 类型    | 默认    | 说明                                            |
+| --------------- | ------- | ------- | ----------------------------------------------- |
+| `autoGitignore` | boolean | `false` | `/memory-init` 是否自动追加 `.opencode/memory/` |
 
 ## Worktree 与子目录
 

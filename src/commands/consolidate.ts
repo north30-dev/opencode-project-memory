@@ -6,7 +6,6 @@ import { shiftLocalDays } from "../memory/date.ts"
 import type { MemoryPaths } from "../memory/paths.ts"
 import { resolveMemoryPaths } from "../memory/paths.ts"
 import { isErrno, readFileSafe } from "../memory/store.ts"
-import type { MemoryOptions } from "../options.ts"
 
 const DEFAULT_DAYS = 7
 const MAX_DAYS = 90
@@ -59,14 +58,13 @@ function stripDateHeading(content: string): string {
 export function buildConsolidatePrompt(
   memoryText: string | undefined,
   logs: readonly DailyLog[],
-  options: MemoryOptions,
 ): string {
   const current = (memoryText ?? "").trim() || "（尚无长期记忆）"
   const daily = logs.map((log) => `### ${log.date}\n\n${log.content}`).join("\n\n")
 
   return `## 任务：整理项目长期记忆
 
-当前 \`${MEMORY_FILE_HINT}\`（${current.length}/${options.maxInjectChars} 字符）：
+当前 \`${MEMORY_FILE_HINT}\`（${current.length} 字符）：
 
 \`\`\`markdown
 ${current}
@@ -79,15 +77,12 @@ ${daily}
 要求：
 1. 用 Edit 直接改写 \`${MEMORY_FILE_HINT}\`，不要新建其他文件
 2. 合并同主题段落、删除过时条目，不要“追加式膨胀”
-3. 保持 \`##\` 分段结构，总长度不超过 ${options.maxInjectChars} 字符
+3. 保持 \`##\` 分段结构，合并去重保持精炼
 4. 不要修改 daily 历史
 5. 完成后用一两句话总结改了什么`
 }
 
-export async function registerConsolidateCommand(
-  ctx: Plugin.Context,
-  options: MemoryOptions,
-): Promise<void> {
+export async function registerConsolidateCommand(ctx: Plugin.Context): Promise<void> {
   await ctx.command.transform((editor) => {
     editor.add({
       name: "memory-consolidate",
@@ -108,7 +103,7 @@ export async function registerConsolidateCommand(
           }
 
           const memoryText = await readFileSafe(paths.memoryFile)
-          const text = buildConsolidatePrompt(memoryText, logs, options)
+          const text = buildConsolidatePrompt(memoryText, logs)
           const truncated = text.length > MAX_PROMPT_CHARS
 
           await ctx.session.prompt({

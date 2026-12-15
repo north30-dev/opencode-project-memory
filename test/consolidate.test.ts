@@ -2,7 +2,6 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { describe, expect, test } from "bun:test"
 import { buildConsolidatePrompt, collectDailyLogs, parseDays } from "../src/commands/consolidate.ts"
-import { DEFAULT_OPTIONS } from "../src/options.ts"
 import { memoryPathsForRoot } from "../src/memory/paths.ts"
 import { withTempDir } from "./support/temp.ts"
 
@@ -49,14 +48,11 @@ describe("collectDailyLogs", () => {
 })
 
 describe("buildConsolidatePrompt", () => {
-  test("包含预算、当前内容与改写要求", () => {
-    const prompt = buildConsolidatePrompt(
-      "## 约定\n旧内容",
-      [{ date: "2026-12-15", content: "- 10:00 — 新决策" }],
-      DEFAULT_OPTIONS,
-    )
+  test("包含当前内容与改写要求", () => {
+    const prompt = buildConsolidatePrompt("## 约定\n旧内容", [
+      { date: "2026-12-15", content: "- 10:00 — 新决策" },
+    ])
 
-    expect(prompt).toContain("3000")
     expect(prompt).toContain("旧内容")
     expect(prompt).toContain("2026-12-15")
     expect(prompt).toContain("用 Edit")
