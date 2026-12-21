@@ -80,6 +80,20 @@ describe("chunkDaily", () => {
     expect(chunks[0]?.id).not.toBe(chunks[1]?.id)
   })
 
+  test("兼容没有时间戳的旧格式条目", () => {
+    const content = ["# 2026-12-15", "", "- 收尾注入策略改动", "- 发布前准备", "续行"].join("\n")
+
+    const chunks = chunkDaily(DAILY_PATH, content)
+    expect(chunks).toHaveLength(2)
+    expect(chunks[0]).toMatchObject({
+      date: "2026-12-15",
+      lines: [3, 3],
+      text: "- 收尾注入策略改动",
+    })
+    expect(chunks[1]).toMatchObject({ date: "2026-12-15", lines: [4, 4], text: "- 发布前准备" })
+    expect(chunks[0]?.id).not.toBe(chunks[1]?.id)
+  })
+
   test("空文件返回空数组", () => {
     expect(chunkDaily(DAILY_PATH, "# 2026-12-15\n")).toEqual([])
   })

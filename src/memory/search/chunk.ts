@@ -2,7 +2,9 @@ import { createHash } from "node:crypto"
 import { basename } from "node:path"
 import type { MemoryChunk } from "./types.ts"
 
-const DAILY_ENTRY_PATTERN = /^- \d{2}:\d{2} — /
+// 新格式是 `- HH:MM — content`；兼容旧日志里没有时间戳的 `- content` 条目。
+const DAILY_ENTRY_PATTERN = /^- /
+const DAILY_TIME_PATTERN = /^- \d{2}:\d{2} — /
 const DAILY_DATE_PATTERN = /^(\d{4}-\d{2}-\d{2})\.md$/
 
 /** 稳定分块 ID：path + 锚点 + 同锚点出现序号（避免重复标题/时间冲突）。 */
@@ -58,7 +60,7 @@ export function chunkMemory(path: string, content: string): MemoryChunk[] {
   return chunks
 }
 
-/** daily 文件按每条 `- HH:MM — ` 条目分块，保留 date 与行号。 */
+/** daily 文件按每条 `- ` 列表条目分块（兼容无时间戳的旧条目），保留 date 与行号。 */
 export function chunkDaily(path: string, content: string, date?: string): MemoryChunk[] {
   const lines = normalizeLines(content)
   const resolvedDate = date ?? DAILY_DATE_PATTERN.exec(basename(path))?.[1]
@@ -69,7 +71,7 @@ export function chunkDaily(path: string, content: string, date?: string): Memory
     const line = lines[index] ?? ""
     if (!DAILY_ENTRY_PATTERN.test(line)) continue
 
-    const anchor = line.slice(0, 9)
+    const anchor = DAILY_TIME_PATTERN.test(line) ? line.slice(0, 9) : line.trim()
     const occurrence = seen.get(anchor) ?? 0
     seen.set(anchor, occurrence + 1)
 

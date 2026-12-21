@@ -516,7 +516,7 @@ export interface SearchProvider {
 | 来源 | 分块 | 保留字段 |
 |---|---|---|
 | `MEMORY.md` | 每个 `## ` 段落一块（含标题行） | `heading`、行号范围 |
-| `daily/*.md` | 每条 `- HH:MM — ` 一块 | `date`、行号范围 |
+| `daily/*.md` | 每条 `- ` 列表条目一块（新格式 `- HH:MM — content`，兼容旧日志里无时间戳的 `- content`） | `date`、行号范围 |
 
 关键词实现：
 

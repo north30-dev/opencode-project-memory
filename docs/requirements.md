@@ -216,7 +216,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-10.4 | `search`：入参含 `query`、`mode`（`keyword` / `semantic` / `hybrid`）、`scope`、`limit`、`sessionID`；出参含 `mode`、`degraded`、`hits[]` | P0 |
 | FR-10.5 | `hits[]` 固定包含 `path`、`lines`、`snippet`、`score`、`chunkID`、`source`，并可带 `date`、`heading`，为向量排序预留 | P0 |
 | FR-10.6 | 0.2.0 只实现 `keyword` 检索；请求 `semantic`/`hybrid` 时降级为 `keyword` 并置 `degraded: true`，不报错 | P0 |
-| FR-10.7 | 分块规则固定：`MEMORY.md` 按 `##` 分段，daily 按 `- HH:MM — ` 条目分段；关键词与向量共用同一分块结果 | P0 |
+| FR-10.7 | 分块规则固定：`MEMORY.md` 按 `##` 分段，daily 按 `- ` 列表条目分段（新格式 `- HH:MM — `，兼容无时间戳的旧条目）；关键词与向量共用同一分块结果 | P0 |
 | FR-10.8 | RPC 必须复用服务端的会话 → 项目根解析；不接受客户端传入文件路径 | P0 |
 | FR-10.9 | 所有 RPC 方法返回结构化错误（类型 + 消息），不得把异常原文直接抛给 GUI | P1 |
 | FR-10.10 | 写入类 RPC（`appendDaily`、`consolidate`）在 0.2.0 不提供；后续实现时复用 `memory/store.ts` 的追加与原子写 | P1 |
