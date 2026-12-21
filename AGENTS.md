@@ -12,6 +12,8 @@
 
 **当前状态：0.1.0 功能与发布准备已完成，CI 已通过，零运行时依赖，尚未打 tag / 发布。** `src/`、`test/`、`.github/workflows/ci.yml`、`SECURITY.md`、`publish.yml` 均已就绪；开发环境运行时与桌面端均为 OpenCode 2.6.6。发布名不能用无 scope 的 `opencode-project-memory`（已被一个 V1 包占用，且该包在 OpenCode 2.x 下不可用）。
 
+**0.2.0 开发在 `feature/0.2.0-gui-search` 分支进行（整个 GUI 阶段都在该分支，完成后统一合入并发布）。** M5 已完成：`@opencode/plugin` 已升到 2.6.6，新增 `src/rpc.ts`（`overview`/`readDaily`/`search`，RPC id `project-memory`，已导出 `./rpc`）与 `src/memory/search/`（分块、`KeywordProvider`、降级）；下一步 M6（`gui/` 只读面板 + `scripts/check-gui-bundle.mjs` + GUI tsconfig/CI）。
+
 ## 开发计划
 
 当前进入 0.1.0 发布收尾；0.2.0（Desktop GUI + 关键词检索）需求与设计已写入 `docs/requirements.md` v1.2 / `docs/design.md` v1.2。后续开发顺序：

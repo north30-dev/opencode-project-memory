@@ -69,6 +69,15 @@ function createHarness(projectDir: string, initialEntries: InstructionEntry[] = 
         fn({ add: () => {} })
       },
     },
+    rpc: {
+      register: async (
+        _definition: unknown,
+        _handlers: Record<string, (...args: unknown[]) => unknown>,
+      ) => ({
+        events: { emit: async () => {} },
+        dispose: async () => {},
+      }),
+    },
     event: {
       subscribe: ({ signal }: { types: readonly string[]; signal?: AbortSignal }) => ({
         [Symbol.asyncIterator]() {

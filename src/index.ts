@@ -10,6 +10,7 @@ import type { MemoryPaths } from "./memory/paths.ts"
 import { appendDaily, readFileSafe } from "./memory/store.ts"
 import type { MemoryOptions } from "./options.ts"
 import { parseOptions } from "./options.ts"
+import { registerMemoryRpc } from "./rpc.ts"
 
 const PLUGIN_ID = "project.memory"
 const MEMORY_INSTRUCTION_KEY = "project-memory"
@@ -140,6 +141,15 @@ const plugin = {
     await registerInitCommand(ctx, options)
     await registerConsolidateCommand(ctx)
 
+    let rpcRegistration: { dispose: () => Promise<void> } | undefined
+    if (typeof ctx.rpc?.register === "function") {
+      rpcRegistration = await registerMemoryRpc(ctx, (sessionID) =>
+        getPaths(ctx, sessionID, pathCache),
+      )
+    } else {
+      log.warn("当前 OpenCode 版本不支持 ctx.rpc，GUI 与 RPC 检索不可用")
+    }
+
     const controller = new AbortController()
     void watchSessions(ctx, controller.signal, pathCache, injected, pending, inject)
 
@@ -147,6 +157,11 @@ const plugin = {
 
     return () => {
       controller.abort()
+      if (rpcRegistration) {
+        void rpcRegistration.dispose().catch((error) => {
+          log.warn(`注销 RPC 失败：${errorMessage(error)}`)
+        })
+      }
       pathCache.clear()
       injected.clear()
       pending.clear()

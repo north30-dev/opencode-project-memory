@@ -1,0 +1,115 @@
+import type { MemoryChunk, SearchHit, SearchProvider } from "./types.ts"
+
+const HEADING_WEIGHT = 3
+const BODY_WEIGHT = 1
+const DAILY_DATE_HEADING = /^#\s+\d{4}-\d{2}-\d{2}\s*$/
+
+function tokenize(query: string): string[] {
+  return [
+    ...new Set(
+      query
+        .toLowerCase()
+        .split(/\s+/)
+        .map((term) => term.trim())
+        .filter((term) => term !== ""),
+    ),
+  ]
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+  if (needle === "" || haystack === "") return 0
+  let count = 0
+  let from = 0
+  for (;;) {
+    const found = haystack.indexOf(needle, from)
+    if (found === -1) return count
+    count++
+    from = found + needle.length
+  }
+}
+
+function scoreChunk(chunk: MemoryChunk, terms: readonly string[]): number {
+  const lines = chunk.text.split("\n")
+  const heading = chunk.heading?.toLowerCase() ?? ""
+  const body = (chunk.heading ? lines.slice(1).join("\n") : chunk.text).toLowerCase()
+
+  let base = 0
+  let allMatched = true
+  for (const term of terms) {
+    const headingHits = countOccurrences(heading, term)
+    const bodyHits = countOccurrences(body, term)
+    if (headingHits + bodyHits === 0) allMatched = false
+    base += headingHits * HEADING_WEIGHT + bodyHits * BODY_WEIGHT
+  }
+
+  // 多个词全部命中时整体加权。
+  return terms.length > 1 && allMatched ? base * 2 : base
+}
+
+function buildSnippet(chunk: MemoryChunk, terms: readonly string[]): string {
+  const lines = chunk.text.split("\n")
+  const matches = (line: string): boolean => {
+    const lower = line.toLowerCase()
+    return terms.some((term) => lower.includes(term))
+  }
+
+  // 优先取正文命中行，避免只有标题命中时片段停在标题上。
+  const bodyIndex = lines.findIndex((line, index) => {
+    if (chunk.heading && index === 0) return false
+    return matches(line)
+  })
+  const hitIndex = bodyIndex === -1 ? Math.max(0, lines.findIndex(matches)) : bodyIndex
+
+  const start = Math.max(0, hitIndex - 1)
+  const end = Math.min(lines.length - 1, hitIndex + 1)
+  return lines
+    .slice(start, end + 1)
+    .filter((line) => !DAILY_DATE_HEADING.test(line))
+    .join("\n")
+    .trim()
+}
+
+export function keywordSearch(
+  chunks: readonly MemoryChunk[],
+  query: string,
+  limit = 20,
+): SearchHit[] {
+  const terms = tokenize(query)
+  if (terms.length === 0 || limit <= 0) return []
+
+  const scored: Array<{ chunk: MemoryChunk; score: number }> = []
+  for (const chunk of chunks) {
+    const score = scoreChunk(chunk, terms)
+    if (score > 0) scored.push({ chunk, score })
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score
+
+    // 同分时较新的 daily 优先。
+    const dateOrder = (b.chunk.date ?? "").localeCompare(a.chunk.date ?? "")
+    if (dateOrder !== 0) return dateOrder
+
+    const pathOrder = a.chunk.path.localeCompare(b.chunk.path)
+    if (pathOrder !== 0) return pathOrder
+    return a.chunk.lines[0] - b.chunk.lines[0]
+  })
+
+  return scored.slice(0, limit).map(({ chunk, score }) => ({
+    path: chunk.path,
+    chunkID: chunk.id,
+    source: "keyword" as const,
+    score,
+    lines: chunk.lines,
+    snippet: buildSnippet(chunk, terms),
+    ...(chunk.heading === undefined ? {} : { heading: chunk.heading }),
+    ...(chunk.date === undefined ? {} : { date: chunk.date }),
+  }))
+}
+
+export const keywordProvider: SearchProvider = {
+  id: "keyword",
+  async search(chunks, query, limit) {
+    return keywordSearch(chunks, query, limit)
+  },
+}

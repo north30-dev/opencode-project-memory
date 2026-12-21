@@ -371,7 +371,7 @@ export const MemoryRpc = Rpc.define({
   id: "project-memory",
   methods: {
     overview: {
-      input: { type: "object", properties: { sessionID: { type: "string" } }, required: ["sessionID"] },
+      input: { type: "object", properties: { sessionID: { type: "string", minLength: 1 } }, required: ["sessionID"], additionalProperties: false },
       output: {
         type: "object",
         properties: {
@@ -389,23 +389,29 @@ export const MemoryRpc = Rpc.define({
         },
         required: ["projectRoot", "memory", "memoryChars", "daily"],
       },
+      errors: { invalid_input: errorSchema("field"), unavailable: errorSchema("reason") },
     },
     readDaily: {
-      input: { type: "object", properties: { sessionID: { type: "string" }, date: { type: "string" } }, required: ["sessionID", "date"] },
+      input: { type: "object", properties: { sessionID: { type: "string", minLength: 1 }, date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }, required: ["sessionID", "date"], additionalProperties: false },
       output: { type: "object", properties: { date: { type: "string" }, content: { type: "string" } }, required: ["date", "content"] },
-      errors: { invalid_date: { type: "object", properties: { date: { type: "string" } }, required: ["date"] } },
+      errors: {
+        invalid_date: errorSchema("date"),
+        invalid_input: errorSchema("field"),
+        unavailable: errorSchema("reason"),
+      },
     },
     search: {
       input: {
         type: "object",
         properties: {
-          sessionID: { type: "string" },
-          query: { type: "string" },
+          sessionID: { type: "string", minLength: 1 },
+          query: { type: "string", minLength: 1 },
           mode: { type: "string", enum: ["keyword", "semantic", "hybrid"] },
           scope: { type: "string", enum: ["all", "memory", "daily"] },
           limit: { type: "number" },
         },
         required: ["sessionID", "query"],
+        additionalProperties: false,
       },
       output: {
         type: "object",
@@ -432,31 +438,45 @@ export const MemoryRpc = Rpc.define({
         },
         required: ["mode", "degraded", "hits"],
       },
+      errors: { invalid_input: errorSchema("field"), unavailable: errorSchema("reason") },
     },
   },
   events: { updated: { schema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } } },
 })
 ```
 
-注册（`src/index.ts` 的 `setup` 内）：
+注册（`src/index.ts` 的 `setup` 内，由 `registerMemoryRpc(ctx, getPaths)` 完成）：
 
 ```ts
-const registration = await ctx.rpc.register(MemoryRpc, {
-  overview: (input) => buildOverview(ctx, input.sessionID),
-  readDaily: async (input, rpc) => {
-    const paths = await resolveMemoryPaths(ctx, input.sessionID)
-    assertDateAllowed(input.date)
-    return { date: input.date, content: (await readFileSafe(paths.dailyFile(input.date))) ?? "" }
-  },
-  search: (input) => searchMemory(ctx, input),
-})
+// 已核对的 @opencode/plugin@2.6.6 真实签名：
+// handler(input, context)，context = { signal, error }；
+// 业务错误用 context.error(type, message, data) 返回，而不是 throw。
+export async function registerMemoryRpc(
+  ctx: Pick<Plugin.Context, "rpc">,
+  getPaths: (sessionID: string) => Promise<MemoryPaths | undefined>,
+): Promise<{ dispose: () => Promise<void> }> {
+  return ctx.rpc.register(MemoryRpc, {
+    overview: async (rawInput, context) => {
+      /* 校验类型 → getPaths → buildOverview；路径/IO 失败返回 unavailable */
+    },
+    readDaily: async (rawInput, context) => {
+      /* assertDateAllowed 失败返回 invalid_date；文件不存在返回 content: "" */
+    },
+    search: async (rawInput, context) => {
+      /* 校验参数 → searchMemory(paths, request) */
+    },
+  })
+}
 ```
 
 要点：
 
 - 所有方法**只用 `sessionID` 定位项目根**，不接受 path 参数（FR-10.8）；
+- JSON Schema 在类型层只推导出 `unknown`，handler 内需自行做运行时参数校验（`invalid_input`）；
+- 业务错误统一用声明的 `errors` 返回：`invalid_date`、`invalid_input`、`unavailable`（路径解析失败、文件 IO 失败）；不把异常原文抛给 GUI；
 - `search` 的 `mode`/`degraded`/`score`/`chunkID` 从第一版就存在，向量阶段只换 provider；
 - `registration.events.emit("updated", ...)` 可在后续写操作后通知 GUI 刷新；
+- `cleanup` 中调用 `registration.dispose()`；`ctx.rpc` 不可用（旧版服务端）时记录 warn 并跳过注册，注入/工具/命令不受影响；
 - RPC id 与插件 id 解耦：插件 id 是 `project.memory`，RPC id 是 `project-memory`（GUI `plugin.toml` 的 id 同名）。
 
 ### 4.7 `memory/search/`
@@ -497,21 +517,23 @@ export interface SearchProvider {
 
 关键词实现：
 
-1. 查询按空白切词并小写化；
-2. 标题命中权重 3，正文命中权重 1；多个词全部命中再加权；
-3. 同分时 recent daily 优先（`date` 倒序）；
-4. `snippet` 取命中行前后各一行，去掉日期标题。
+1. 查询按空白切词、小写化并去重；
+2. 标题命中权重 3，正文命中权重 1（按出现次数计）；多个词全部命中时整体得分 ×2；
+3. 同分时 recent daily 优先（`date` 倒序），再按路径与起始行号稳定排序；
+4. `snippet` 取块内命中行前后各一行（daily 每条即一块，因此 snippet 就是该条目行）；`lines` 为分块行号范围；
+5. `limit` 默认 20、上限 100，非法值回落默认值。
 
-选择与降级：
+选择与降级（与 FR-10.6 / AC-16 一致：请求 semantic/hybrid 时返回**关键词结果**并置 `degraded: true`）：
 
 ```ts
-export async function searchMemory(ctx, input): Promise<SearchOutput> {
-  const requested = input.mode ?? "keyword"
-  const useKeyword = requested === "keyword"
-  const hits = useKeyword
-    ? await keywordProvider.search(await loadChunks(ctx, input.sessionID, input.scope), input.query, input.limit ?? 20)
-    : []
-  return { mode: "keyword", degraded: !useKeyword, hits }
+export async function searchMemory(
+  paths: MemoryPaths,
+  request: SearchRequest,
+): Promise<SearchOutput> {
+  const requested = request.mode ?? "keyword"
+  const chunks = await loadChunks(paths, request.scope ?? "all")
+  const hits = await keywordProvider.search(chunks, request.query, resolveLimit(request.limit))
+  return { mode: "keyword", degraded: requested !== "keyword", hits }
 }
 ```
 
@@ -678,7 +700,7 @@ cleanup() → abort 订阅并清空所有缓存
 
 | 操作 | 成本 |
 |---|---|
-| 打开面板 | 1 次 `overview`：读 `MEMORY.md` + 列 daily 目录（只读文件名与 stat，不读全文） |
+| 打开面板 | 1 次 `overview`：读 `MEMORY.md` 全文 + 列 daily 目录并读取各 daily 文件以统计条目数（daily 按日期倒序返回） |
 | 搜索 | 读相关文件 + 分块 + 关键词打分；记忆总量千字级，毫秒级 |
 | 缓存 | GUI 内只缓存上一次结果；服务端不缓存 chunk（0.2.0），避免失效问题 |
 
@@ -735,7 +757,7 @@ GUI 与检索在 0.2.0 不新增配置项。后续向量阶段再增加（例如
 | 插件版本与 OpenCode 不兼容 | `setup()` 抛错，错误信息含当前版本与最低要求 |
 | GUI contract 与 Desktop 不匹配 | GUI 不加载；服务端日志说明 contract 要求，注入/工具/命令不受影响 |
 | GUI 从远程 server 加载失败（体积/扩展名/符号链接） | 宿主显示错误；打包检查在 CI 中提前拦截（文件数、大小、扩展名） |
-| RPC 收到未知/非法参数 | 返回结构化错误（`invalid_date` 等），不抛原始异常，不写文件 |
+| RPC 收到未知/非法参数 | 返回结构化错误（`invalid_date` / `invalid_input` / `unavailable`），不抛原始异常，不写文件 |
 | 搜索时 daily 目录不存在 | 返回空 hits，`degraded=false`，不报错 |
 | 请求 `semantic`/`hybrid` 但索引未启用 | 降级关键词，`degraded=true`，附 `mode="keyword"` |
 
