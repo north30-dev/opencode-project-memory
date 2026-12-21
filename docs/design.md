@@ -38,7 +38,7 @@
 │  │  setup(ctx)                                        │  │
 │  │   ├─ session.instructions.entry.put → 会话启动注入 │  │
 │  │   ├─ ctx.session.hook("context")  → 兜底注入       │  │
-│  │   ├─ ctx.tool.transform           → memory_append  │  │
+│  │   ├─ ctx.tool.transform           → memory_append/search │  │
 │  │   ├─ ctx.command.transform        → /memory-*      │  │
 │  │   ├─ ctx.rpc.register             → overview 等    │  │
 │  │   └─ ctx.event.subscribe          → 会话生命周期   │  │
@@ -110,7 +110,7 @@ Windows Desktop（或 Web）
 | D2 | 记忆存项目内 `.opencode/memory/` | 可读、可 diff、可编辑；随项目走；AI 用内置工具即可操作 | 必须 gitignore；换机不同步 |
 | D3 | 只两个文件形态 | 减少"该记在哪"的决策成本；`IDENTITY/USER/notes` 是单项目场景的冗余 | 主题型内容只能进 `MEMORY.md` |
 | D4 | 会话启动时注入全文，不设预算 | 只在会话创建时写一次 instruction entry，避免每步 context hook 重复处理；保留完整记忆，不用 digest 截断 | 超大 `MEMORY.md` 受 OpenCode 单条 instruction entry 256KB 上限约束 |
-| D5 | 复用内置文件工具，只加 `memory_append` | `Read/Grep/Glob/Edit` 已覆盖读、搜、改；只补"带时间戳追加当天日志"这一个高频动作 | AI 需要知道路径（靠注入文本） |
+| D5 | 复用内置文件工具，只加 `memory_append` 与 `memory_search` | `Read/Glob/Edit` 覆盖读、列、改；`memory_append` 补带时间戳追加；`memory_search` 复用检索层（分块/排序/降级，向量阶段无需改契约） | AI 需要知道路径（靠注入文本） |
 | D6 | 不自动捕获对话 | 自动捕获噪声大、不可控；用注入规则引导 AI 主动调用 | 依赖模型遵循规则 |
 | D7 | 会话级 instruction entry + 内存去重 | OpenCode 原生把 instruction 持久化到会话，插件重启也可通过 `entry.list` 判断是否已注入；`context` hook 仅作旧会话兜底 | `MEMORY.md` 的修改在新建会话时生效 |
 | D8 | 插件 id = `project.memory` | 关闭语法是 `"-<id>"`；id 与包名解耦，改包名不影响用户配置 | 需要避免与其他插件 id 冲突 |
@@ -190,6 +190,7 @@ src/
 │       ├── chunk.ts    # MEMORY.md / daily → MemoryChunk[]
 │       ├── types.ts    # SearchProvider / SearchHit / IndexStore
 │       ├── keyword.ts  # KeywordProvider（0.2.0）
+│       ├── format.ts   # AI 工具结果格式化（路径/行号/标题/片段/降级说明）
 │       └── index.ts    # 选择 provider、降级与排序
 ├── commands/
 │   ├── init.ts         # /memory-init
@@ -321,7 +322,9 @@ export default plugin
 
 > `Plugin.define` 的实现只是 `return plugin`（已核对 2.5.1）；入口只用 `import type` 取类型并在运行时导出普通对象，这样 `@opencode/plugin` 只需放在 `devDependencies`，用户安装本包时不会解析或下载它。**不要改回值导入**，否则会重新带回 221 个传递依赖。
 
-> 工具名 `append` + 命名空间 `memory` → 直接调用名为 `memory_append`，Code Mode 下为 `tools.memory.append(...)`。
+> 工具名 `append`/`search` + 命名空间 `memory` → 直接调用名为 `memory_append`/`memory_search`，Code Mode 下为 `tools.memory.append(...)` / `tools.memory.search(...)`。
+>
+> `memory_search` 与 RPC `search` 共用 `searchMemory()`：入参 `query`（必填）、`mode`（默认 `keyword`）、`scope`（默认 `all`）、`limit`（默认 10、上限 50，超出截断，非正整数拒绝）；输出由 `formatSearchResults()` 转成紧凑文本（路径:行号 [标题/日期] + 缩进片段），降级时附加说明；不接受路径参数，项目根由 `tool.sessionID` 解析；读写失败返回错误文案不抛异常。
 >
 > `ctx` 没有 `log` 方法（已核对 `@opencode/plugin@2.5.1` 类型），日志统一走 `src/log.ts`，由 `OPENCODE_PROJECT_MEMORY_DEBUG=1` 打开 debug。
 >
@@ -341,6 +344,7 @@ export default plugin
 
 规则：
 1. 追加日志用 memory_append(target="daily", content="...")，会自动加时间戳
+2. 回忆历史细节、daily 记录或项目约定时用 memory_search(query="...", scope="all|memory|daily")，返回路径、行号与片段；需要全文再用 Read 打开
 2. 修改长期记忆直接用 Edit 改 MEMORY.md；改之前先合并去重，保持精炼
 3. 写入 daily 的时机：完成一个可交付改动、做出技术决策、踩到坑、用户给出偏好
 4. 写入 MEMORY.md 的时机：跨会话仍然成立的约定/决策/坑；一次性细节留在 daily
@@ -1037,6 +1041,7 @@ jobs:
 | `resolveProjectRoot` | Git 目录、`.git` 文件（worktree）、无 Git、嵌套目录 |
 | `chunkMemory` / `chunkDaily` | 按 `##` 分段、按条目分段、空文件、标题边界、行号正确 |
 | `keywordSearch` | 标题加权、多词、大小写、日期倒序同分、snippet、limit |
+| `formatSearchResults` | 无结果、降级说明、路径/行号/标题/日期、多行缩进片段、空片段 |
 | `searchMemory` | keyword 正常；semantic/hybrid 在 0.2.0 降级并置 `degraded` |
 | `gui/state` 纯函数 | overview/search 响应 → 视图状态、错误态、空态 |
 
@@ -1052,6 +1057,7 @@ jobs:
 - `MEMORY.md` 不存在时注入引导文本；
 - `memory_append` 创建目录与文件、格式正确；
 - `target="memory"` 被拒绝；
+- `memory_search`：正常搜索返回路径/行号/片段，`scope`/`limit` 生效，`semantic`/`hybrid` 降级并说明，空/非法参数报错，路径解析失败与读取失败不抛异常；
 - 假 `ctx.rpc.register` 捕获 RPC 实现，直接调用 `overview` / `readDaily` / `search`：路径解析、缺文件、非法日期、降级、limit 生效。
 
 ### 11.3 GUI 检查
@@ -1114,7 +1120,7 @@ jobs:
 | `ctx.options` | 读取插件配置 |
 | `ctx.session.instructions.entry.put / list` | 会话启动时写入 instruction；兜底前检查是否已存在（单条值上限 256KB） |
 | `ctx.session.hook("context", fn)` | 旧会话/加载竞态的兜底注入（`event.system.push({ type: "text", text })`） |
-| `ctx.tool.transform(editor => ...)` | 注册 `memory_append`；`editor.namespace()` 定义 Code Mode 命名空间 |
+| `ctx.tool.transform(editor => ...)` | 注册 `memory_append`、`memory_search`；`editor.namespace()` 定义 Code Mode 命名空间 |
 | `ctx.command.transform(editor => ...)` | 注册 `/memory-init`、`/memory-consolidate` |
 | `ctx.event.subscribe({ types, signal })` | `session.created` 注入、`session.deleted` 清理缓存与标记 |
 | `ctx.session.prompt({ sessionID, text, delivery })` | 命令向会话注入指令 |
@@ -1163,6 +1169,7 @@ jobs:
 
 规则：
 1. 追加日志用 memory_append(target="daily", content="...")，会自动加时间戳
+2. 回忆历史细节、daily 记录或项目约定时用 memory_search(query="...", scope="all|memory|daily")，返回路径、行号与片段；需要全文再用 Read 打开
 ...
 
 ## MEMORY.md

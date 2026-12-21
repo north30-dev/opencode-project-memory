@@ -7,6 +7,9 @@ import { errorMessage, log } from "./log.ts"
 import { assertDateAllowed, todayLocal } from "./memory/date.ts"
 import { MemoryPathError, resolveMemoryPaths } from "./memory/paths.ts"
 import type { MemoryPaths } from "./memory/paths.ts"
+import { formatSearchResults } from "./memory/search/format.ts"
+import { searchMemory } from "./memory/search/index.ts"
+import type { SearchMode, SearchScope } from "./memory/search/types.ts"
 import { appendDaily, readFileSafe } from "./memory/store.ts"
 import type { MemoryOptions } from "./options.ts"
 import { parseOptions } from "./options.ts"
@@ -15,10 +18,22 @@ import { registerMemoryRpc } from "./rpc.ts"
 const PLUGIN_ID = "project.memory"
 const MEMORY_INSTRUCTION_KEY = "project-memory"
 
+const SEARCH_MODES: readonly SearchMode[] = ["keyword", "semantic", "hybrid"]
+const SEARCH_SCOPES: readonly SearchScope[] = ["all", "memory", "daily"]
+const SEARCH_DEFAULT_LIMIT = 10
+const SEARCH_MAX_LIMIT = 50
+
 interface AppendInput {
   readonly target?: unknown
   readonly content?: unknown
   readonly date?: unknown
+}
+
+interface SearchInput {
+  readonly query?: unknown
+  readonly mode?: unknown
+  readonly scope?: unknown
+  readonly limit?: unknown
 }
 
 type InjectFn = (sessionID: string) => Promise<void>
@@ -133,6 +148,80 @@ const plugin = {
           } catch (error) {
             log.error(`memory_append 失败：${errorMessage(error)}`)
             return { content: `写入失败：${errorMessage(error)}` }
+          }
+        },
+      })
+      editor.add({
+        name: "search",
+        description:
+          "按关键词搜索项目记忆（MEMORY.md 与 daily 日志），返回匹配的路径、行号范围与片段；需要全文时用 Read 打开对应行",
+        input: {
+          type: "object",
+          properties: {
+            query: { type: "string", minLength: 1, description: "搜索关键词，按空白分词" },
+            mode: {
+              type: "string",
+              enum: ["keyword", "semantic", "hybrid"],
+              description: "默认 keyword；semantic/hybrid 暂降级为 keyword",
+            },
+            scope: {
+              type: "string",
+              enum: ["all", "memory", "daily"],
+              description: "搜索范围，默认 all",
+            },
+            limit: {
+              type: "number",
+              description: "返回条数，默认 10，上限 50",
+            },
+          },
+          required: ["query"],
+          additionalProperties: false,
+        },
+        options: { namespace: "memory", codemode: true },
+        async execute(raw, tool) {
+          const input = (raw ?? {}) as SearchInput
+
+          if (typeof input.query !== "string" || input.query.trim() === "") {
+            return { content: "错误：query 不能为空" }
+          }
+          const query = input.query.trim()
+
+          const mode = input.mode ?? "keyword"
+          if (typeof mode !== "string" || !(SEARCH_MODES as readonly string[]).includes(mode)) {
+            return { content: "错误：mode 无效，应为 keyword、semantic 或 hybrid" }
+          }
+          const scope = input.scope ?? "all"
+          if (typeof scope !== "string" || !(SEARCH_SCOPES as readonly string[]).includes(scope)) {
+            return { content: "错误：scope 无效，应为 all、memory 或 daily" }
+          }
+
+          let limit = SEARCH_DEFAULT_LIMIT
+          if (input.limit !== undefined) {
+            if (
+              typeof input.limit !== "number" ||
+              !Number.isFinite(input.limit) ||
+              input.limit < 1
+            ) {
+              return { content: "错误：limit 必须是正整数" }
+            }
+            limit = Math.min(Math.floor(input.limit), SEARCH_MAX_LIMIT)
+          }
+
+          try {
+            const paths = await getPaths(ctx, tool.sessionID, pathCache)
+            if (!paths) return { content: "错误：无法定位项目记忆目录" }
+
+            const output = await searchMemory(paths, {
+              query,
+              mode: mode as SearchMode,
+              scope: scope as SearchScope,
+              limit,
+            })
+            log.debug(`memory_search hits=${output.hits.length} degraded=${output.degraded}`)
+            return { content: formatSearchResults(output) }
+          } catch (error) {
+            log.error(`memory_search 失败：${errorMessage(error)}`)
+            return { content: `搜索失败：${errorMessage(error)}` }
           }
         },
       })

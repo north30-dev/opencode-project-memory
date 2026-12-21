@@ -12,6 +12,13 @@ export interface MemoryChunk {
   readonly date?: string
 }
 
+export interface SearchOutput {
+  readonly mode: SearchMode
+  /** 请求 semantic/hybrid 但未启用向量检索时为 true（FR-10.6）。 */
+  readonly degraded: boolean
+  readonly hits: readonly SearchHit[]
+}
+
 export interface SearchHit {
   readonly path: string
   readonly chunkID: string

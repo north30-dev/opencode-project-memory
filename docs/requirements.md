@@ -155,7 +155,8 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-4.3 | `target` 传入 `memory` 时明确拒绝，返回"长期记忆请用 Edit 审慎修改"的说明 | P0 |
 | FR-4.4 | `date` 非法或超过今天时拒绝并给出清晰错误 | P1 |
 | FR-4.5 | 工具在 Code Mode 下可调用，命名空间为 `memory` | P0 |
-| FR-4.6 | 不提供 `memory_read` / `memory_list` / `memory_search`（复用内置 Read/Grep/Glob） | P0 |
+| FR-4.6 | 不提供 `memory_read` / `memory_list`（读取全文与列目录复用内置 Read/Glob） | P0 |
+| FR-4.7 | 提供工具 `memory_search`：入参 `query`（必填）、`mode`（默认 `keyword`）、`scope`（`all`/`memory`/`daily`，默认 `all`）、`limit`（默认 10、上限 50）；返回路径、行号范围、标题/日期与片段；`semantic`/`hybrid` 未启用时降级为关键词并明确说明 | P0 |
 
 ### FR-5 命令
 
@@ -286,6 +287,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | AC-17 | 检查 GUI 权限调用 | 不请求 `workspace-write`；所有文件访问都出现在服务端 RPC 日志中 |
 | AC-18 | 服务端插件加载失败 | GUI 不出现，服务端其他功能与记忆文件不受影响 |
 | AC-19 | 0.2.0 断网运行 | 面板与关键词检索正常工作，无任何网络请求 |
+| AC-20 | 会话中让 AI 查找某条历史记录或约定 | AI 调用 `memory_search`，返回匹配的路径、行号与片段；`semantic`/`hybrid` 请求给出降级说明且仍返回关键词结果 |
 
 ---
 
@@ -314,7 +316,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | D-2 | 记忆存放位置 | 项目内 `.opencode/memory/` + `.gitignore` |
 | D-3 | 文件形态 | 仅 `MEMORY.md` + `daily/YYYY-MM-DD.md` |
 | D-4 | 注入策略 | 会话启动时注入 `MEMORY.md` 全文，不设预算、不做 digest |
-| D-5 | 是否提供读取类工具 | 否，复用内置文件工具 |
+| D-5 | 是否提供读取类工具 | 否；读取/列出复用内置文件工具，另提供 `memory_search` 复用检索层（关键词先行，向量后补） |
 | D-6 | `memory_append` 能否写 `MEMORY.md` | 否，只能追加 daily |
 | D-7 | 是否提供 `/memory-consolidate` | 是 |
 | D-8 | 是否引入向量检索 | **分阶段引入**：0.2.0 先落地 `SearchProvider` 接口与关键词实现，向量实现后续补 |

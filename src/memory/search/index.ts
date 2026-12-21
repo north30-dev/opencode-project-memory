@@ -5,7 +5,7 @@ import type { MemoryPaths } from "../paths.ts"
 import { isErrno, readFileSafe } from "../store.ts"
 import { chunkDaily, chunkMemory } from "./chunk.ts"
 import { keywordProvider } from "./keyword.ts"
-import type { MemoryChunk, SearchHit, SearchMode, SearchScope } from "./types.ts"
+import type { MemoryChunk, SearchMode, SearchOutput, SearchScope } from "./types.ts"
 
 const DAILY_FILE_PATTERN = /^(\d{4}-\d{2}-\d{2})\.md$/
 const DEFAULT_LIMIT = 20
@@ -16,13 +16,6 @@ export interface SearchRequest {
   readonly mode?: SearchMode
   readonly scope?: SearchScope
   readonly limit?: number
-}
-
-export interface SearchOutput {
-  readonly mode: SearchMode
-  /** 请求 semantic/hybrid 但未启用向量检索时为 true（FR-10.6）。 */
-  readonly degraded: boolean
-  readonly hits: readonly SearchHit[]
 }
 
 function resolveLimit(limit: number | undefined): number {

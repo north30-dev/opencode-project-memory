@@ -55,7 +55,7 @@ npx prettier --check .     # 格式检查；docs/ 在 .prettierignore 中
 - `ctx.session.get({ sessionID })` → `SessionInfo.location.directory` 是会话目录；`ctx.location` 只是插件实例位置。
 - `ctx.session.hook("context", fn)` 里用 `event.system.push({ type: "text", text })` 注入。
 - `ctx.tool.transform` 的回调必须同步；工具用 JSON Schema 描述入参，`execute` 可 async，返回 `{ content }`。
-- `ctx.tool.transform` 中 `editor.namespace()` + `options.namespace` 生成 `memory_append`。
+- `ctx.tool.transform` 中 `editor.namespace()` + `options.namespace` 生成 `memory_append` 与 `memory_search`。
 - `ctx.command.transform(editor => editor.add({ name, description, execute }))`，命令名不带 `/`。
 - 命令结果用 `ctx.session.synthetic(...)`（不触发模型）；需要模型动手时用 `ctx.session.prompt(...)`。
 - `ctx.event.subscribe({ types, signal })` 返回 `AsyncIterable`，需后台消费并在 cleanup 中 abort。
@@ -71,7 +71,7 @@ npx prettier --check .     # 格式检查；docs/ 在 .prettierignore 中
 - 注入文本在同一会话内必须逐字节稳定：不得包含时间戳、日期或随机值（保护 KV cache）。只注入静态规则文本 + `MEMORY.md`；每会话快照由 `mtime` 失效。
 - `MEMORY.md` 中的 `##` 标题是契约的一部分：digest = 每段标题 + 首个非空非标题行。不要随意改动该约定。
 - 只约定两个固定文件。不要新增 `IDENTITY.md`、`USER.md`、`notes/` 等。
-- 只提供一个自定义工具：`memory_append`（仅写 daily；`target="memory"` 进入 execute 后明确拒绝，因此枚举里保留 `memory`）。读/搜用内置 Read/Grep/Glob。
+- 只提供两个自定义工具：`memory_append`（仅写 daily；`target="memory"` 进入 execute 后明确拒绝，因此枚举里保留 `memory`）与 `memory_search`（关键词检索，语义/混合降级；与 RPC `search` 共用 `searchMemory()`；默认 limit 10、上限 50）。读全文与列目录用内置 Read/Glob。
 - 写入只能是追加或原子写（`tmp` + rename）；插件不得删除文件或覆盖已有文件（`/memory-init` 幂等）。
 - 无网络、无子进程、无向量库/嵌入模型。记忆目录被 gitignore，不进 Git。
 - 插件 id 固定为 `project.memory`，用户用 `"-project.memory"` 关闭；id 与包名解耦。

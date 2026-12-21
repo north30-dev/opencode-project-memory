@@ -1,0 +1,240 @@
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { describe, expect, test } from "bun:test"
+import type { Plugin } from "@opencode/plugin"
+import plugin from "../src/index.ts"
+import { memoryPathsForRoot } from "../src/memory/paths.ts"
+import { withTempDir } from "./support/temp.ts"
+
+interface ToolDef {
+  name: string
+  input: unknown
+  options?: { namespace?: string; codemode?: boolean }
+  execute: (input: unknown, tool: { sessionID: string }) => Promise<{ content: string }>
+}
+
+interface HarnessOptions {
+  readonly resolvePaths?: boolean
+}
+
+function createToolHarness(projectDir: string, options: HarnessOptions = {}) {
+  const tools = new Map<string, ToolDef>()
+  const namespaces: unknown[] = []
+  const resolvePaths = options.resolvePaths !== false
+
+  const ctx = {
+    options: {},
+    location: resolvePaths
+      ? { directory: projectDir, project: { canonical: projectDir } }
+      : { directory: "", project: {} },
+    session: {
+      get: async () => (resolvePaths ? { location: { directory: projectDir } } : undefined),
+      hook: async () => {},
+      instructions: {
+        entry: {
+          list: async () => [],
+          put: async () => {},
+        },
+      },
+    },
+    tool: {
+      transform: async (
+        fn: (editor: {
+          namespace: (input: unknown) => void
+          add: (input: ToolDef) => void
+        }) => void,
+      ) => {
+        fn({
+          namespace: (input) => {
+            namespaces.push(input)
+          },
+          add: (input) => {
+            tools.set(input.name, input)
+          },
+        })
+      },
+    },
+    command: {
+      transform: async (fn: (editor: { add: (input: unknown) => void }) => void) => {
+        fn({ add: () => {} })
+      },
+    },
+    rpc: {
+      register: async () => ({
+        events: { emit: async () => {} },
+        dispose: async () => {},
+      }),
+    },
+    event: {
+      subscribe: ({ signal }: { types: readonly string[]; signal?: AbortSignal }) => ({
+        async *[Symbol.asyncIterator]() {
+          await new Promise<void>((resolve) => {
+            signal?.addEventListener("abort", () => resolve(), { once: true })
+          })
+        },
+      }),
+    },
+  }
+
+  return {
+    ctx: ctx as unknown as Plugin.Context,
+    tools,
+    namespaces,
+  }
+}
+
+async function runTool(
+  tools: Map<string, ToolDef>,
+  name: string,
+  input: unknown,
+  sessionID = "s1",
+): Promise<string> {
+  const tool = tools.get(name)
+  if (!tool) throw new Error(`工具未注册：${name}`)
+  const result = await tool.execute(input, { sessionID })
+  return result.content
+}
+
+async function seed(dir: string): Promise<void> {
+  const paths = memoryPathsForRoot(dir)
+  await mkdir(paths.dailyDir, { recursive: true })
+  await writeFile(
+    paths.memoryFile,
+    "# 项目记忆\n\n## 架构\n使用 deploy 脚本\n\n## 陷阱\n禁止 process.cwd()\n",
+    "utf8",
+  )
+  await writeFile(
+    paths.dailyFile("2026-12-15"),
+    "# 2026-12-15\n\n- 10:00 — deploy 成功\n- 11:00 — 其它记录\n",
+    "utf8",
+  )
+}
+
+describe("memory_search 工具", () => {
+  test("在 memory 命名空间注册 append 与 search", async () => {
+    await withTempDir(async (dir) => {
+      const harness = createToolHarness(dir)
+      const cleanup = await plugin.setup(harness.ctx)
+      try {
+        expect(harness.namespaces).toContainEqual(expect.objectContaining({ name: "memory" }))
+        const search = harness.tools.get("search")
+        expect(search?.options).toEqual({ namespace: "memory", codemode: true })
+        expect(search?.input).toMatchObject({
+          required: ["query"],
+          properties: expect.objectContaining({
+            query: expect.objectContaining({ type: "string", minLength: 1 }),
+          }),
+        })
+        expect(JSON.stringify(search?.input)).not.toContain('"pattern"')
+        expect(harness.tools.get("append")?.options).toEqual({
+          namespace: "memory",
+          codemode: true,
+        })
+      } finally {
+        cleanup()
+      }
+    })
+  })
+
+  test("关键词搜索返回路径、行号与片段，并支持 scope/limit", async () => {
+    await withTempDir(async (dir) => {
+      await seed(dir)
+      const harness = createToolHarness(dir)
+      const cleanup = await plugin.setup(harness.ctx)
+      try {
+        const content = await runTool(harness.tools, "search", { query: "deploy" })
+        expect(content).toContain("找到 2 条结果（mode=keyword）")
+        expect(content).toContain(join(dir, ".opencode", "memory", "MEMORY.md"))
+        expect(content).toContain(join(dir, ".opencode", "memory", "daily", "2026-12-15.md"))
+
+        const daily = await runTool(harness.tools, "search", {
+          query: "deploy",
+          scope: "daily",
+        })
+        expect(daily).toContain("找到 1 条结果")
+        expect(daily).toContain("[2026-12-15]")
+
+        const limited = await runTool(harness.tools, "search", { query: "deploy", limit: 1 })
+        expect(limited).toContain("找到 1 条结果")
+      } finally {
+        cleanup()
+      }
+    })
+  })
+
+  test("semantic/hybrid 降级为关键词结果并给出说明", async () => {
+    await withTempDir(async (dir) => {
+      await seed(dir)
+      const harness = createToolHarness(dir)
+      const cleanup = await plugin.setup(harness.ctx)
+      try {
+        const semantic = await runTool(harness.tools, "search", {
+          query: "deploy",
+          mode: "semantic",
+        })
+        expect(semantic).toContain("已降级为关键词检索")
+        expect(semantic).toContain("找到 2 条结果（mode=keyword）")
+
+        const hybrid = await runTool(harness.tools, "search", {
+          query: "deploy",
+          mode: "hybrid",
+        })
+        expect(hybrid).toContain("已降级为关键词检索")
+        expect(hybrid).toContain("找到 2 条结果")
+      } finally {
+        cleanup()
+      }
+    })
+  })
+
+  test("校验收到的参数", async () => {
+    await withTempDir(async (dir) => {
+      const harness = createToolHarness(dir)
+      const cleanup = await plugin.setup(harness.ctx)
+      try {
+        expect(await runTool(harness.tools, "search", { query: "   " })).toContain("query 不能为空")
+        expect(await runTool(harness.tools, "search", { query: "x", mode: "bad" })).toContain(
+          "mode 无效",
+        )
+        expect(await runTool(harness.tools, "search", { query: "x", scope: "bad" })).toContain(
+          "scope 无效",
+        )
+        expect(await runTool(harness.tools, "search", { query: "x", limit: 0 })).toContain(
+          "limit 必须是正整数",
+        )
+        expect(await runTool(harness.tools, "search", { query: "x", limit: "3" })).toContain(
+          "limit 必须是正整数",
+        )
+      } finally {
+        cleanup()
+      }
+    })
+  })
+
+  test("路径解析失败与读取失败返回错误文案而不是抛异常", async () => {
+    await withTempDir(async (dir) => {
+      const unresolved = createToolHarness(dir, { resolvePaths: false })
+      const cleanupUnresolved = await plugin.setup(unresolved.ctx)
+      try {
+        expect(await runTool(unresolved.tools, "search", { query: "x" })).toContain(
+          "无法定位项目记忆目录",
+        )
+      } finally {
+        cleanupUnresolved()
+      }
+
+      const paths = memoryPathsForRoot(dir)
+      await mkdir(paths.root, { recursive: true })
+      await writeFile(paths.memoryFile, "# 项目记忆\n\n## 约定\ndeploy\n", "utf8")
+      await writeFile(paths.dailyDir, "not a directory", "utf8")
+
+      const broken = createToolHarness(dir)
+      const cleanupBroken = await plugin.setup(broken.ctx)
+      try {
+        expect(await runTool(broken.tools, "search", { query: "deploy" })).toContain("搜索失败")
+      } finally {
+        cleanupBroken()
+      }
+    })
+  })
+})

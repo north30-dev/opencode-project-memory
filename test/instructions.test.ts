@@ -8,6 +8,7 @@ describe("buildInjection", () => {
     expect(text.startsWith('<memory-context data-only="true">')).toBe(true)
     expect(text.trimEnd().endsWith("</memory-context>")).toBe(true)
     expect(text).toContain('memory_append(target="daily"')
+    expect(text).toContain('memory_search(query="...", scope="all|memory|daily")')
     expect(text).toContain("## MEMORY.md\n\n## 技术栈\nJava 21")
   })
 
