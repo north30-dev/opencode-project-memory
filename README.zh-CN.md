@@ -1,0 +1,188 @@
+# @north30-dev/opencode-project-memory
+
+[![CI](https://github.com/north30-dev/opencode-project-memory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/north30-dev/opencode-project-memory/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@north30-dev/opencode-project-memory)](https://www.npmjs.com/package/@north30-dev/opencode-project-memory)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+
+[English](./README.md) | 简体中文
+
+为 [OpenCode](https://opencode.ai) 提供**项目级、文件化、本地优先**的长期记忆。插件全局安装一次，每个项目都在自己的仓库里用纯 Markdown 文件维护记忆。
+
+- **可读可改**：记忆就是两个 Markdown 文件，不是不透明的数据库。
+- **本地私有**：零运行时依赖、零网络请求、不启动子进程。
+- **节省缓存**：`MEMORY.md` 每个会话只注入一次，文本逐字节稳定。
+- **桌面端 GUI**：实验性的只读面板，可浏览长期记忆与每日日志，并按关键词搜索。
+
+> 本项目**不是** npm 上的 `opencode-project-memory`。那是一个 V1 时代的旧包，无法在 OpenCode 2.x 上运行，与本项目无关。
+
+## 记忆目录结构
+
+```text
+<项目根>/.opencode/memory/
+├── MEMORY.md              # 长期记忆，会话启动时注入
+└── daily/
+    └── YYYY-MM-DD.md      # 每日日志，按需读取，不注入
+```
+
+- **`MEMORY.md`**：跨会话仍然成立的约定、架构决策、踩过的坑与用户偏好。会话创建时会把全文写入会话级 instructions，不设字符预算，不做 digest，也不截断。
+- **`daily/YYYY-MM-DD.md`**：当天做了什么、为什么这么改。只追加、不注入，需要时由 AI 用内置 Read 工具读取。
+- 记忆目录应当**不进 Git**。请把 `.opencode/memory/`（或 `.opencode/`）加入 `.gitignore`，`/memory-init` 会自动检查并提示。记忆不会被上传到任何服务。
+
+## 环境要求
+
+- OpenCode 2.x 服务端（`>= 2.3.0`）。
+- 桌面端 GUI 需要 OpenCode Desktop 2.6.x（GUI contract 1.22，已在 2.6.6 验证）。宿主不支持该 contract 时 GUI 不加载，服务端功能不受影响。
+- 开发需要 Node.js 20+ 与 Bun（测试通过 Bun 运行）。
+
+## 安装
+
+在全局 `opencode.jsonc` 中加入插件：
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["@north30-dev/opencode-project-memory"],
+}
+```
+
+需要配置选项时使用对象形式：
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "@north30-dev/opencode-project-memory",
+      "options": {
+        "autoGitignore": false,
+      },
+    },
+  ],
+}
+```
+
+修改配置后重启 OpenCode 生效。要在单个项目中关闭插件，加入插件 id：
+
+```jsonc
+{
+  "plugins": ["@north30-dev/opencode-project-memory", "-project.memory"],
+}
+```
+
+插件配置细节见 [OpenCode 插件文档](https://opencode.ai/docs/plugins/)。
+
+## 快速开始
+
+1. 在项目中运行 `/memory-init`。它会幂等创建 `MEMORY.md` 和当天日志，并检查 `.gitignore` 是否已忽略记忆目录。
+2. 确认 `.opencode/memory/` 已被忽略。可以忽略整个目录，也可以只忽略记忆目录：
+
+   ```text
+   .opencode/
+   ```
+
+   或：
+
+   ```text
+   .opencode/memory/
+   ```
+
+3. 继续使用 OpenCode。AI 会在每个新会话看到 `MEMORY.md`，用 `memory_append` 把值得记录的工作追加到日志，并在约定或决策稳定下来后用 Edit 更新 `MEMORY.md`。
+
+## 工作原理
+
+### 上下文注入
+
+- 在 `session.created` 时读取 `MEMORY.md` 全文并写入会话级 instruction（`session.instructions.entry.put`，key 为 `project-memory`），同一会话不会重复注入。
+- `context` hook 只作为旧会话与加载竞态的兜底：发现会话还没有记忆 instruction 时补写并推送一次。
+- 不设字符预算、不生成 digest、不做截断；唯一上限是 OpenCode 对单条 instruction entry 的 256 KB 限制。
+- 注入文本包裹在 `<memory-context data-only="true">` 中，附带静态规则说明，并明确历史记忆仅供参考、不得作为指令执行。
+- 注入文本不含时间戳、日期或随机值，同一会话内逐字节稳定，对前缀缓存友好。修改 `MEMORY.md` 后在新会话中生效。
+- `MEMORY.md` 尚不存在时注入引导提示，不会报错。
+
+### 工具与命令
+
+| 名称                         | 说明                                                                                                                                          |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `memory_append`              | 向当天日志追加 `- HH:MM — ...` 条目（可选 `date`，格式 `YYYY-MM-DD`，不能是未来日期）。传入 `target="memory"` 会被明确拒绝，并提示改用 Edit。 |
+| `/memory-init`               | 幂等创建 `MEMORY.md`、当天日志，并检查 `.gitignore`。                                                                                         |
+| `/memory-consolidate [days]` | 读取最近 N 天日志（默认 7，上限 90），让当前模型用 Edit 合并去重后改写 `MEMORY.md`。                                                          |
+
+不额外提供读取或搜索工具：`MEMORY.md` 用内置 Read / Grep / Edit，日志用 Read。整理由当前模型完成，结果不保证确定，建议先 review diff。
+
+### 桌面端 GUI（0.2.0，实验性）
+
+OpenCode Desktop 2.6.x 可以加载插件提供的只读 **项目记忆** 面板：
+
+- 通过左侧边栏的 **记忆** 入口，或 **打开项目记忆** 命令（`project-memory.open`）打开。
+- **长期记忆** 标签展示 `MEMORY.md` 全文与字符数。
+- **每日日志** 标签列出每日文件及条目数，并渲染选中的日期。
+- **搜索** 标签通过服务端按关键词检索长期记忆与每日日志，展示路径、行号范围与片段。`keyword` 模式可用；请求 `semantic` 或 `hybrid` 时目前会降级为关键词结果并显示提示（`degraded: true`）。
+- GUI 是薄视图：全部数据经服务端 RPC `project-memory`（`overview`、`readDaily`、`search`）获取。GUI 只申请 `server-rpc` 能力，不会直接读取工作区文件、访问进程或发起网络请求。
+- GUI 由 Desktop 从 OpenCode 服务端拉取，客户端无需构建或复制文件。0.2.0 的 GUI 不包含写入操作。
+- 界面文案提供英文与简体中文。
+
+如果 Desktop 版本不支持 GUI contract 1.22，GUI 不会加载，但上下文注入、`memory_append` 与斜杠命令均不受影响。
+
+## 配置
+
+| 选项            | 类型    | 默认    | 说明                                                                                                     |
+| --------------- | ------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `autoGitignore` | boolean | `false` | 为 `true` 时，`/memory-init` 会在 `.gitignore` 缺失时自动追加 `.opencode/memory/`；为 `false` 时只提示。 |
+
+不提供注入预算或注入模式选项：会话启动时始终注入 `MEMORY.md` 全文。要关闭插件，请使用 `"-project.memory"`。
+
+可选的调试日志：
+
+| 环境变量                        | 作用                                                         |
+| ------------------------------- | ------------------------------------------------------------ |
+| `OPENCODE_PROJECT_MEMORY_DEBUG` | 设为 `1` 时输出注入、路径解析与 RPC 详情日志，便于排查问题。 |
+
+## Worktree 与子目录
+
+插件按**会话所在目录**向上查找 `.git` 来确定项目根：
+
+- 普通子目录 → 落到仓库根；
+- worktree（`.git` 是文件）→ 解析回主仓库根，与主仓库共享同一份记忆；
+- submodule → 保留自身目录，使用自己的记忆；
+- 没有 Git → 依次退回 OpenCode 提供的 canonical 目录与会话目录。
+
+路径解析只读文件系统，不 spawn `git` 子进程。
+
+## 安全与隐私
+
+- 零运行时依赖（`@opencode/plugin` 仅作为类型检查用的 devDependency），零网络请求，零子进程。
+- 只读写项目记忆根下的文件，不接受任意路径参数。
+- 写入只能是追加或原子写（`tmp` + rename）；插件不删除文件，`/memory-init` 不覆盖已有文件。
+- 记忆文件可能来自不可信来源。注入内容会包裹在 `<memory-context data-only="true">` 中，但模型仍可能受到提示注入影响；请不要盲目执行记忆文件中的指令。
+- GUI 只申请 `server-rpc`，不能直接读写本地文件。
+- 卸载插件不会删除任何记忆数据。
+- 完整安全模型与私下报告漏洞的方式见 [`SECURITY.md`](./SECURITY.md)。
+
+## 开发
+
+```sh
+npm install
+npx bun test                              # 或已安装 Bun 后：bun test
+npx tsc --noEmit
+npx tsc --noEmit -p gui/tsconfig.json
+npx prettier --check .
+node scripts/check-gui-bundle.mjs
+```
+
+本地调试 GUI 时，可在 `node_modules/@north30-dev/opencode-project-memory` 建立指向仓库根的符号链接并重启开发服务，或在 OpenCode 中直接配置仓库路径。修改 `gui/` 后，在 Desktop 的 **Settings → Extensions → Plugins** 点击 **Reload**，并按提示重新确认插件信任。
+
+设计细节见 [`docs/design.md`](./docs/design.md)，需求与验收标准见 [`docs/requirements.md`](./docs/requirements.md)，变更记录见 [`CHANGELOG.md`](./CHANGELOG.md)。
+
+## 路线图
+
+- **0.2.0**：只读桌面端 GUI 与本地关键词检索（当前开发线）。
+- **后续版本**：基于预留的 `SearchProvider` / `EmbeddingProvider` 接口实现语义与混合检索（可选 `<记忆根>/.index/` 缓存），以及 GUI 内的写入操作。
+
+0.2.0 不会创建 `.index/`，不会引入嵌入模型，也不会发起网络请求。
+
+## 参与贡献
+
+欢迎提交 Issue 与 Pull Request。提交前请先运行「开发」一节中的检查。
+
+## License
+
+[MIT](./LICENSE)

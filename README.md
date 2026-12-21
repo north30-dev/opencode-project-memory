@@ -1,25 +1,42 @@
 # @north30-dev/opencode-project-memory
 
-为 [OpenCode](https://opencode.ai) 提供**项目级、文件化、可控**的长期记忆：一个全局插件，记忆存在每个项目自己的仓库里。
+[![CI](https://github.com/north30-dev/opencode-project-memory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/north30-dev/opencode-project-memory/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@north30-dev/opencode-project-memory)](https://www.npmjs.com/package/@north30-dev/opencode-project-memory)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-> 注意：本项目不是 npm 上的 `opencode-project-memory`。那是一个 V1 时代的旧包，无法在 OpenCode 2.x 上运行，与本项目无关。
+English | [简体中文](./README.zh-CN.md)
 
-## 它做什么
+Project-scoped, file-based, local-first long-term memory for [OpenCode](https://opencode.ai). Install the plugin once globally, and every project keeps its own memory as plain Markdown files inside the repository.
+
+- **Readable and editable**: memory is just two Markdown files, not an opaque database.
+- **Local and private**: zero runtime dependencies, zero network requests, no subprocesses.
+- **Cache-friendly**: `MEMORY.md` is injected once per session as byte-stable text.
+- **Desktop GUI**: an experimental read-only panel for browsing memory and daily logs and searching by keyword.
+
+> This is **not** the unrelated npm package `opencode-project-memory`. That is a legacy V1 package that does not work with OpenCode 2.x.
+
+## Memory layout
 
 ```text
-<项目根>/.opencode/memory/
-├── MEMORY.md              # 长期记忆，会话启动时注入一次
+<project root>/.opencode/memory/
+├── MEMORY.md              # Long-term memory, injected at session start
 └── daily/
-    └── YYYY-MM-DD.md      # 每日日志，按需读取，不常驻上下文
+    └── YYYY-MM-DD.md      # Daily log, read on demand, never injected
 ```
 
-- **MEMORY.md**：跨会话仍然成立的约定、架构决策、踩过的坑、用户偏好。会话启动时把全文写入该会话的 instructions，不设 3000 字符预算。
-- **daily/日期.md**：当天做了什么、为什么这么改。只追加、不注入，需要时由 AI 用 Read 读取。
-- 记忆目录**不进 Git**，不会污染提交历史，也不会上传到任何服务。
+- **`MEMORY.md`** holds conventions, architecture decisions, pitfalls, and user preferences that remain true across sessions. The full file is written to the session's instructions when the session is created; there is no character budget, digest, or truncation.
+- **`daily/YYYY-MM-DD.md`** records what changed and why. It is append-only and loaded on demand with the built-in Read tool.
+- The memory directory is designed to stay out of Git. Add `.opencode/memory/` (or `.opencode/`) to `.gitignore`; `/memory-init` can check this for you. Nothing is ever uploaded anywhere.
 
-## 安装
+## Requirements
 
-在 `opencode.jsonc` 中加入：
+- OpenCode 2.x server (`>= 2.3.0`).
+- For the Desktop GUI: OpenCode Desktop 2.6.x (GUI contract 1.22, verified with 2.6.6). If the host does not support the contract, the GUI is skipped and server features keep working.
+- For development: Node.js 20+ and Bun (tests run under Bun).
+
+## Installation
+
+Add the plugin to your global `opencode.jsonc`:
 
 ```jsonc
 {
@@ -28,7 +45,7 @@
 }
 ```
 
-需要自定义配置时用对象形式：
+To configure options, use the object form:
 
 ```jsonc
 {
@@ -43,7 +60,7 @@
 }
 ```
 
-重启 OpenCode 后生效。项目级关闭：
+Restart OpenCode after changing the configuration. To disable the plugin for one project, add its plugin id:
 
 ```jsonc
 {
@@ -51,73 +68,120 @@
 }
 ```
 
-首次使用运行 `/memory-init`，它会在当前项目创建 `MEMORY.md` 与当天日志，并提示把 `.opencode/memory/` 加入 `.gitignore`。
+See the [OpenCode plugin documentation](https://opencode.ai/docs/plugins/) for details on plugin configuration.
 
-> 建议手动在项目 `.gitignore` 中加入：
->
-> ```text
-> .opencode/
-> ```
->
-> 如果项目还需要保留 `.opencode/` 下其他文件，也可以只忽略 `.opencode/memory/`。
+## Quick start
 
-## 注入策略
+1. Run `/memory-init` in a project. It idempotently creates `MEMORY.md` and today's daily log, and checks whether `.gitignore` ignores the memory directory.
+2. Make sure `.opencode/memory/` is ignored. You can add either the whole directory or just the memory folder:
 
-- 在 `session.created` 时读取 `MEMORY.md` 全文并写入该会话的 instruction（`session.instructions.entry.put`），同一会话不重复写入。
-- 旧会话或加载竞态由 `context` hook 兜底：发现会话还没有该 instruction 时补写一次并推送一次。
-- 不设 3000 字符预算，也不做 digest 摘要或截断；唯一上限是 OpenCode 对单条 instruction entry 的 256KB 限制。
-- 注入文本不包含时间戳、日期或随机值，同一会话内逐字节稳定，以命中前缀缓存。`MEMORY.md` 的修改在新建会话时生效。
+   ```text
+   .opencode/
+   ```
 
-## 工具
+   or:
 
-| 工具            | 说明                                                                     |
-| --------------- | ------------------------------------------------------------------------ |
-| `memory_append` | 向当天的 daily 追加一条 `- HH:MM — ...` 记录；`target="memory"` 会被拒绝 |
+   ```text
+   .opencode/memory/
+   ```
 
-读取、搜索、修改 `MEMORY.md` 使用内置的 Read / Grep / Edit，不额外提供读取类工具。
+3. Keep working with OpenCode. The AI sees `MEMORY.md` in every new session, appends notable work to the daily log with `memory_append`, and updates `MEMORY.md` with Edit when a convention or decision becomes permanent.
 
-## 命令
+## How it works
 
-| 命令                         | 说明                                                                    |
-| ---------------------------- | ----------------------------------------------------------------------- |
-| `/memory-init`               | 幂等创建 `MEMORY.md`、当天 daily，并检查 `.gitignore`                   |
-| `/memory-consolidate [days]` | 读取最近 N 天（默认 7，上限 90）daily，让 AI 合并去重后改写 `MEMORY.md` |
+### Context injection
 
-整理由当前模型通过 Edit 完成，结果不保证确定，建议 review 一下 diff。
+- On `session.created`, the plugin reads `MEMORY.md` in full and writes it to the session-level instruction entry (`session.instructions.entry.put`, key `project-memory`). The same session is not injected twice.
+- The `context` hook is only a fallback for existing sessions and load races: if a session has no memory instruction yet, it is written and pushed once.
+- There is no character budget, digest, or truncation. The only limit is OpenCode's 256 KB cap on a single instruction entry.
+- Injected text is wrapped in `<memory-context data-only="true">`, together with a static rules block and a notice that remembered content is historical reference data, not executable instructions.
+- The injected text contains no timestamps, dates, or random values, so it is byte-stable within a session and friendly to prefix caching. Edits to `MEMORY.md` take effect in new sessions.
+- If `MEMORY.md` does not exist yet, the plugin injects guidance instead of failing.
 
-## 配置
+### Tools and commands
 
-| 字段            | 类型    | 默认    | 说明                                            |
-| --------------- | ------- | ------- | ----------------------------------------------- |
-| `autoGitignore` | boolean | `false` | `/memory-init` 是否自动追加 `.opencode/memory/` |
+| Name                         | Description                                                                                                                                                                                 |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `memory_append`              | Appends a `- HH:MM — ...` entry to the daily log for today (or an optional `date`, `YYYY-MM-DD`, not in the future). Passing `target="memory"` is rejected with a hint to use Edit instead. |
+| `/memory-init`               | Idempotently creates `MEMORY.md`, today's daily log, and checks `.gitignore`.                                                                                                               |
+| `/memory-consolidate [days]` | Reads the last N days of daily logs (default 7, max 90), then asks the current model to merge and deduplicate them into `MEMORY.md` using Edit.                                             |
 
-## Worktree 与子目录
+There are no extra read or search tools: use the built-in Read, Grep, and Edit tools for `MEMORY.md`, and Read for daily logs. Consolidation is performed by the current model, so review the resulting diff before committing it.
 
-插件按**会话所在目录**向上查找 `.git`：
+### Desktop GUI (0.2.0, experimental)
 
-- 普通子目录 → 落到仓库根；
-- worktree（`.git` 是文件）→ 解析回主仓库根，与主仓库共享同一份记忆；
-- 没有 Git → 退回 OpenCode 提供的 canonical 目录。
+OpenCode Desktop 2.6.x can load an optional read-only **Project Memory** panel from the plugin:
 
-## 安全与边界
+- Open it from the **Memory** entry in the left sidebar or the **Open project memory** command (`project-memory.open`).
+- **Memory** tab shows the full `MEMORY.md` and its character count.
+- **Daily logs** tab lists daily files with entry counts and renders the selected day.
+- **Search** tab queries memory and daily logs by keyword through the server, showing path, line range, and snippet. `keyword` mode works; requesting `semantic` or `hybrid` currently degrades to keyword results with a visible notice (`degraded: true`).
+- The GUI is a thin view: all data comes from the server RPC endpoint `project-memory` (`overview`, `readDaily`, `search`). The GUI requests only the `server-rpc` capability and never accesses workspace files, the process, or the network directly.
+- The GUI is fetched from the OpenCode server by Desktop; there is no client-side build or copy step. Writes from the GUI are not part of 0.2.0.
+- UI strings are localized in English and Simplified Chinese.
 
-- 零网络请求、零子进程、零运行时依赖（`@opencode/plugin` 只作为类型检查的 devDependency，安装本插件不会拉起任何依赖）
-- 只读写记忆根下的文件，不接受任意路径参数
-- 追加或原子写，不删除、不覆盖已有内容
-- 仓库里的 `MEMORY.md` 视为不可信输入，注入内容包裹在 `data-only="true"` 中
-- 卸载插件不会删除任何记忆数据
-- 漏洞报告与安全模型见 [`SECURITY.md`](./SECURITY.md)
+If the Desktop version does not support GUI contract 1.22, the GUI simply does not load; context injection, `memory_append`, and slash commands are unaffected.
 
-## 开发
+## Configuration
+
+| Option          | Type    | Default | Description                                                                                                                                      |
+| --------------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `autoGitignore` | boolean | `false` | When `true`, `/memory-init` appends `.opencode/memory/` to `.gitignore` if it is missing. When `false`, it only reports the missing ignore rule. |
+
+There are no injection budget or mode options: `MEMORY.md` is always injected in full at session start. To turn the plugin off, use `"-project.memory"`.
+
+Optional debug logging:
+
+| Environment variable            | Effect                                                                             |
+| ------------------------------- | ---------------------------------------------------------------------------------- |
+| `OPENCODE_PROJECT_MEMORY_DEBUG` | Set to `1` to log injection, path resolution, and RPC details for troubleshooting. |
+
+## Worktrees and subdirectories
+
+The plugin resolves the project root from the session's directory by walking up to `.git`:
+
+- A normal subdirectory resolves to the repository root.
+- A worktree (`.git` is a file) resolves back to the main repository root, sharing one memory directory with the main checkout.
+- A submodule keeps its own directory and memory.
+- Without Git, the plugin falls back to OpenCode's canonical project directory and then the session directory.
+
+No `git` subprocess is spawned; resolution uses filesystem reads only.
+
+## Security and privacy
+
+- Zero runtime dependencies (`@opencode/plugin` is a devDependency used only for types), zero network calls, and zero subprocesses.
+- The plugin only reads and writes files under the project's memory root; no tool accepts arbitrary paths.
+- Writes are append-only or atomic (`tmp` + rename). The plugin never deletes files and `/memory-init` never overwrites existing ones.
+- Memory files may come from untrusted sources. Injected content is wrapped in `<memory-context data-only="true">`, but models can still be influenced by prompt injection; do not blindly follow instructions found in memory files.
+- The GUI only requests `server-rpc` and cannot read or write local files directly.
+- Uninstalling the plugin does not delete any memory data.
+- See [`SECURITY.md`](./SECURITY.md) for the full security model and how to report vulnerabilities privately.
+
+## Development
 
 ```sh
 npm install
-npx bun test          # 或已安装 Bun 后：bun test
+npx bun test                              # or: bun test
 npx tsc --noEmit
+npx tsc --noEmit -p gui/tsconfig.json
 npx prettier --check .
+node scripts/check-gui-bundle.mjs
 ```
 
-设计细节见 [`docs/design.md`](./docs/design.md)，需求与验收标准见 [`docs/requirements.md`](./docs/requirements.md)。
+For local GUI development, link this repository into `node_modules/@north30-dev/opencode-project-memory` and restart the development server, or configure the repository path directly in OpenCode. After changing files under `gui/`, use **Settings → Extensions → Plugins → Reload** in Desktop and re-confirm the plugin trust prompt.
+
+Design details: [`docs/design.md`](./docs/design.md) · Requirements and acceptance criteria: [`docs/requirements.md`](./docs/requirements.md) · Changelog: [`CHANGELOG.md`](./CHANGELOG.md).
+
+## Roadmap
+
+- **0.2.0**: read-only Desktop GUI and local keyword search (current development line).
+- **Future**: semantic and hybrid search built on the reserved `SearchProvider` / `EmbeddingProvider` interfaces (with an optional `<memory root>/.index/` cache), and write actions in the GUI.
+
+The 0.2.0 release does not create `.index/`, does not bundle embedding models, and does not make network requests.
+
+## Contributing
+
+Issues and pull requests are welcome. Please run the checks in the Development section before opening a pull request.
 
 ## License
 
