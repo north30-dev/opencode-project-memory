@@ -24,7 +24,7 @@
 │                                                          │
 │  ┌────────────────────────────────────────────────────┐  │
 │  │ GUI 部分：gui/plugin.toml + gui/init.ts            │  │
-│  │ 面板 / 命令 / 标题栏与侧边栏入口，只通过 RPC 读数据│  │
+│  │ 面板 / 命令 / 侧边栏入口，只通过 RPC 读数据      │  │
 │  └───────────────────────┬────────────────────────────┘  │
 └──────────────────────────│───────────────────────────────┘
                            │ GET /api/plugin/gui（宿主拉取）
@@ -185,7 +185,7 @@ src/
 ├── memory/
 │   ├── paths.ts        # 会话 → 项目根 → 记忆根/文件路径
 │   ├── store.ts        # ensureDir / readFileSafe / appendDaily / writeAtomic
-│   ├── date.ts         # todayLocal / shiftLocalDays / assertDateAllowed
+│   ├── date.ts         # todayLocal / shiftLocalDays / isValidDate / assertDateAllowed / assertReadableDate
 │   └── search/
 │       ├── chunk.ts    # MEMORY.md / daily → MemoryChunk[]
 │       ├── types.ts    # SearchProvider / SearchHit / IndexStore
@@ -197,7 +197,8 @@ src/
 
 gui/                    # 仓库根，宿主直接加载，不参与服务端 bundle
 ├── plugin.toml         # id / contract / capabilities / entry
-├── init.ts             # defineWindow：面板、命令、侧边栏槽位、标题栏入口、RPC 调用
+├── init.ts             # defineWindow：面板、命令、侧边栏槽位、RPC 调用装配
+├── controller.ts       # 加载/重试/请求竞态状态机（依赖注入，可单测）
 ├── panel.ts            # 三个视图的 ui 树（CommonJS）
 ├── state.ts            # 纯状态与格式化（CommonJS，可单测）
 ├── types.d.ts          # GUI 内部共享的结构类型
@@ -461,7 +462,7 @@ export async function registerMemoryRpc(
       /* 校验类型 → getPaths → buildOverview；路径/IO 失败返回 unavailable */
     },
     readDaily: async (rawInput, context) => {
-      /* assertDateAllowed 失败返回 invalid_date；文件不存在返回 content: "" */
+      /* assertReadableDate 失败返回 invalid_date；文件不存在返回 content: "" */
     },
     search: async (rawInput, context) => {
       /* 校验参数 → searchMemory(paths, request) */
@@ -620,8 +621,12 @@ module.exports = plugin.defineWindow((ctx) => {
 
 - 渲染回调必须同步：先读缓存，再去 `task.spawn` 异步拉取，完成后 `changed.Fire()`；
 - GUI 内所有模块都是 CommonJS（`module.exports` / `require("./state.ts")`），`gui/` 内的 `.ts` 文件是脚本而非 ESM，需避免跨文件顶层同名声明；
-- 状态迁移与格式化集中在 `gui/state.ts`（纯函数、可在 `bun test` 中经 `require` 测试）；`gui/panel.ts` 只负责把状态映射成 `ui.*` 树；
+- 状态迁移与格式化集中在 `gui/state.ts`（纯函数、可在 `bun test` 中经 `require` 测试）；`gui/panel.ts` 只负责把状态映射成 `ui.*` 树；`gui/controller.ts` 承担加载、重试、请求竞态与 `directory` 作用域逻辑，通过注入 `rpc`/`spawn`/`fire` 依赖在 `test/gui-controller.test.ts` 单测；
 - 所有数据来自 `Server.RpcAsync`；不碰 `Workspace` / `App` 文件 API；CI 额外 grep `GetService("Workspace")` / `DataFileAsync` / `GetService("Process")`；
+- 每次 `Server.RpcAsync` 都带第四个参数 `{ directory: props.directory }`，把请求路由到面板所在 workspace 的插件实例；调用方仍只用 `sessionID` 定位项目根；
+- `overview` 自动加载只在 `idle` 时触发，`error` 状态不再自动重试，只由刷新/重试按钮显式触发；搜索进行中切换 mode/scope 或会话会取消 loading 并丢弃旧响应；
+- `view.Memo` 的 version 包含 `I18n.Locale().id`，切换界面语言时重建文案；`parseRpcError` 优先取服务端 `json.message`，再回退 `json.text` / `response.error` / `response.text` / HTTP 状态；
+- 搜索响应在 `gui/state.ts` 做保守字段归一化（无效 hit 被丢弃），避免异常响应导致渲染报错；
 - 左侧边栏入口用 `ctx.AddSlot`，槽位为 `sidebar.section` / `sidebar.header` / `sidebar.footer`（`SidebarSlotProps` 只有 `server` / `directory`，按项目作用域渲染，不要依赖 `sessionId`）；会话行菜单可另用 `ctx.AddMenuItem({ menu: "session.row", ... })`；
 - 宿主契约 1.22 没有把插件项插入「新建会话/主页/搜索会话/自动化」内建导航组的槽位；`sidebar.section` 只能渲染为独立的自定义 section，因此入口显示为同名导航行样式的「记忆」，无法与内建四项混排；侧边栏行用 `ui.row`（`h: 32`、`px: 8`、`gap: 10`、`radius: 6`、`hover: surface-hover`、`icon-weak` + 13pt `text-base`）而不是 `ui.button`，避免居中与粗体样式；
 - 右侧会话面板用 `ctx.AddPanel`，从侧栏入口、命令或 `Layout.OpenPanel("main")` 打开；不使用 `AddTitlebarItem`：它是标题栏末端 pill，Side-Tabs 布局下会被移到 sidebar footer，造成左下角多出一个蓝色按钮；
@@ -773,7 +778,8 @@ GUI 与检索在 0.2.0 不新增配置项。后续向量阶段再增加（例如
 | 记忆目录只读 | 写入失败 → 工具返回错误信息（含路径与 errno），不抛到会话外 |
 | `MEMORY.md` 是目录/符号链接 | 读失败 → 降级注入规则文本 + 警告 |
 | 并发写同一 daily（多会话） | 单次 `appendFile`，POSIX 下 O_APPEND 原子；Windows 下概率性交错，可接受 |
-| 日期参数为未来日期 | 拒绝（避免日志文件被提前创建） |
+| 日期参数为未来日期 | 写入拒绝（避免日志文件被提前创建）；读取同样拒绝并使用“不能读取未来日期”文案 |
+| daily 目录存在非法/未来日期文件名 | `listDailyDates` 过滤掉日历日期不存在或晚于今天的文件，overview/search/readDaily 行为一致 |
 | 日期参数格式非法 | 拒绝并给出 `YYYY-MM-DD` 示例 |
 | 跨天会话 | 每次调用按"当前时间"决定日期，不缓存日期 |
 | 时区 | 使用服务进程本地时区；不提供配置（P2 可加 `timezone`） |
@@ -1115,7 +1121,7 @@ jobs:
 | `Rpc.define` / `ctx.rpc.register`（`@opencode/plugin/rpc`） | 声明并注册 `project-memory` RPC（`overview` / `readDaily` / `search`） |
 | `registration.events.emit` | 后续写操作完成后通知 GUI 刷新 |
 | `plugin.defineWindow`（`@opencode/plugin`） | GUI window half 入口 |
-| `ctx.AddPanel` / `ctx.AddCommand` / `ctx.AddSlot` / `ctx.AddTitlebarItem` | GUI 右侧面板、命令、左侧边栏槽位（`sidebar.section` 等与 `session.row` 菜单）、标题栏 pill |
+| `ctx.AddPanel` / `ctx.AddCommand` / `ctx.AddSlot` | GUI 右侧面板、命令、左侧边栏槽位（`sidebar.section` 等与 `session.row` 菜单）；`AddTitlebarItem` 可选用但本项目不注册 |
 | `ctx.GetService("Server").RpcAsync` | GUI 调用服务端 RPC（需要 `server-rpc`） |
 | `ctx.CreateSignal()` / `view.Memo` / `view.Handler` | GUI 响应式刷新与事件回调 |
 | `@opencode/ui` 的 `ui.*` 节点 | GUI 视图（无 React/Solid） |

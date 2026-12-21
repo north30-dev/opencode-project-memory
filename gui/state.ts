@@ -109,16 +109,50 @@ function applySearchStarted(state: GuiState, request: GuiSearchRequest): GuiStat
 
 function applySearchSuccess(state: GuiState, raw: unknown): GuiState {
   const record = isRecord(raw) ? raw : {}
-  const hits = Array.isArray(record.hits) ? record.hits.filter(isRecord) : []
+  const hits: GuiSearchHit[] = []
+  if (Array.isArray(record.hits)) {
+    for (const item of record.hits) {
+      if (!isRecord(item)) continue
+      const hit = normalizeHit(item)
+      if (hit) hits.push(hit)
+    }
+  }
   return {
     ...state,
     search: {
       ...state.search,
       status: "ready",
       degraded: record.degraded === true,
-      hits: hits as unknown as GuiSearchHit[],
+      hits,
       error: "",
     },
+  }
+}
+
+function normalizeHit(item: Record<string, unknown>): GuiSearchHit | undefined {
+  const path = typeof item.path === "string" ? item.path : ""
+  const chunkID = typeof item.chunkID === "string" ? item.chunkID : ""
+  if (path === "" || chunkID === "") return undefined
+
+  const source: GuiSearchMode =
+    item.source === "keyword" || item.source === "semantic" || item.source === "hybrid"
+      ? item.source
+      : "keyword"
+  const lines = Array.isArray(item.lines)
+    ? item.lines.filter((line): line is number => typeof line === "number" && Number.isFinite(line))
+    : []
+  const score = typeof item.score === "number" && Number.isFinite(item.score) ? item.score : 0
+  const snippet = typeof item.snippet === "string" ? item.snippet : ""
+
+  return {
+    path,
+    chunkID,
+    source,
+    score,
+    lines,
+    snippet,
+    ...(typeof item.heading === "string" ? { heading: item.heading } : {}),
+    ...(typeof item.date === "string" ? { date: item.date } : {}),
   }
 }
 
@@ -126,6 +160,15 @@ function applySearchFailure(state: GuiState, message: string): GuiState {
   return {
     ...state,
     search: { ...state.search, status: "error", error: message },
+  }
+}
+
+/** 模式/范围切换时取消在途搜索的加载态，避免 loading 永久卡住。 */
+function cancelSearchLoading(state: GuiState): GuiState {
+  if (state.search.status !== "loading") return state
+  return {
+    ...state,
+    search: { ...state.search, status: "idle", error: "" },
   }
 }
 
@@ -148,10 +191,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** Turns a ServerResponse from RpcAsync into a readable error message. */
 function parseRpcError(response: GuiRpcResponse | undefined): string {
   if (!response) return "no response"
-  if (typeof response.error === "string" && response.error !== "") return response.error
-  if (isRecord(response.json) && typeof response.json.message === "string") {
-    return response.json.message
+  if (isRecord(response.json)) {
+    const message = response.json.message
+    if (typeof message === "string" && message !== "") return message
+    const text = response.json.text
+    if (typeof text === "string" && text !== "") return text
   }
+  if (typeof response.error === "string" && response.error !== "") return response.error
   if (typeof response.text === "string" && response.text !== "") return response.text
   return `HTTP ${response.status ?? 0}`
 }
@@ -200,6 +246,7 @@ module.exports = {
   applySearchStarted,
   applySearchSuccess,
   applySearchFailure,
+  cancelSearchLoading,
   setTab,
   setSearchMode,
   setSearchScope,

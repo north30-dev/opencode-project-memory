@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises"
 import { basename } from "node:path"
+import { isValidDate, todayLocal } from "../date.ts"
 import type { MemoryPaths } from "../paths.ts"
 import { isErrno, readFileSafe } from "../store.ts"
 import { chunkDaily, chunkMemory } from "./chunk.ts"
@@ -31,8 +32,14 @@ function resolveLimit(limit: number | undefined): number {
   return Math.min(floored, MAX_LIMIT)
 }
 
-/** 列出 daily 日期（升序）。目录不存在返回空数组。 */
-export async function listDailyDates(paths: MemoryPaths): Promise<string[]> {
+/**
+ * 列出 daily 日期（升序）。目录不存在返回空数组。
+ * 过滤掉文件名合法但日历日期不存在或为未来日期的文件，与 readDaily 的校验保持一致。
+ */
+export async function listDailyDates(
+  paths: MemoryPaths,
+  now: Date = new Date(),
+): Promise<string[]> {
   let entries: Array<{ readonly name: string; isFile(): boolean }>
   try {
     entries = await readdir(paths.dailyDir, { withFileTypes: true })
@@ -41,11 +48,13 @@ export async function listDailyDates(paths: MemoryPaths): Promise<string[]> {
     throw error
   }
 
+  const today = todayLocal(now)
   const dates: string[] = []
   for (const entry of entries) {
     if (!entry.isFile()) continue
     const match = DAILY_FILE_PATTERN.exec(entry.name)
-    if (match?.[1]) dates.push(match[1])
+    const date = match?.[1]
+    if (date && isValidDate(date) && date <= today) dates.push(date)
   }
   return dates.sort()
 }

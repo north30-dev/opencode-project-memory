@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises"
 import type { Plugin } from "@opencode/plugin"
 import { Rpc } from "@opencode/plugin/rpc"
 import { errorMessage, log } from "./log.ts"
-import { assertDateAllowed } from "./memory/date.ts"
+import { assertReadableDate } from "./memory/date.ts"
 import type { MemoryPaths } from "./memory/paths.ts"
 import { chunkDaily } from "./memory/search/chunk.ts"
 import { listDailyDates, searchMemory } from "./memory/search/index.ts"
@@ -78,7 +78,7 @@ export const MemoryRpc = Rpc.define({
         properties: {
           sessionID: { type: "string", minLength: 1 },
           // 不用 pattern：宿主 RPC schema 校验默认禁用 pattern（会直接 400）；
-          // 日期格式由 handler 里的 assertDateAllowed 校验并返回 invalid_date。
+          // 日期格式由 handler 里的 assertReadableDate 校验并返回 invalid_date。
           date: { type: "string" },
         },
         required: ["sessionID", "date"],
@@ -189,7 +189,7 @@ export async function registerMemoryRpc(
       }
 
       try {
-        assertDateAllowed(date)
+        assertReadableDate(date)
       } catch (error) {
         return context.error("invalid_date", errorMessage(error), { date })
       }

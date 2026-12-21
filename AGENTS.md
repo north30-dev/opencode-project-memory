@@ -12,7 +12,7 @@
 
 **当前状态：0.1.0 功能与发布准备已完成，CI 已通过，零运行时依赖，尚未打 tag / 发布。** `src/`、`test/`、`.github/workflows/ci.yml`、`SECURITY.md`、`publish.yml` 均已就绪；开发环境运行时与桌面端均为 OpenCode 2.6.6。发布名不能用无 scope 的 `opencode-project-memory`（已被一个 V1 包占用，且该包在 OpenCode 2.x 下不可用）。
 
-**0.2.0 开发在 `feature/0.2.0-gui-search` 分支进行（整个 GUI 阶段都在该分支，完成后统一合入并发布）。** M5 已完成：`@opencode/plugin` 已升到 2.6.6，新增 `src/rpc.ts`（`overview`/`readDaily`/`search`，RPC id `project-memory`，已导出 `./rpc`）与 `src/memory/search/`（分块、`KeywordProvider`、降级）。M6 已完成：`gui/` 只读面板（`plugin.toml`/`init.ts`/`panel.ts`/`state.ts`/`types.d.ts`/locales，侧边栏槽位 + 命令 + 标题栏入口；全部数据走 `Server.RpcAsync`），`gui/tsconfig.json` 类型检查通过，`scripts/check-gui-bundle.mjs` 与 CI 检查已接入。下一步 M7：更新 README/CHANGELOG、版本与发布流程、Windows Desktop 连 WSL 实测 AC-13~19。
+**0.2.0 开发在 `feature/0.2.0-gui-search` 分支进行（整个 GUI 阶段都在该分支，完成后统一合入并发布）。** M5 已完成：`@opencode/plugin` 已升到 2.6.6，新增 `src/rpc.ts`（`overview`/`readDaily`/`search`，RPC id `project-memory`，已导出 `./rpc`）与 `src/memory/search/`（分块、`KeywordProvider`、降级）。M6 已完成：`gui/` 只读面板（`plugin.toml`/`init.ts`/`controller.ts`/`panel.ts`/`state.ts`/`types.d.ts`/locales，侧边栏槽位「记忆」+ 命令；全部数据走 `Server.RpcAsync` 并携带 `{ directory }` 作用域），`gui/tsconfig.json` 类型检查通过，`scripts/check-gui-bundle.mjs` 与 CI 检查已接入；`test/gui-controller.test.ts` 覆盖加载/失败重试/搜索竞态。下一步 M7：更新 README/CHANGELOG、版本与发布流程、Windows Desktop 连 WSL 实测 AC-13~19。
 
 ## 开发计划
 
@@ -26,7 +26,7 @@
 - GUI 由 Windows Desktop 2.6.x 从 WSL 服务端按 `/api/plugin/gui?include=files` 拉取，不在 Windows 侧复制或构建；
 - GUI 只申请 `server-rpc`，**只能走 `Server.RpcAsync`**，禁止 `Workspace`/`App` 文件 API；
 - GUI 使用宿主 `@opencode/ui` 的 `ui.*` 节点 + `ctx.CreateSignal()`，**不使用 React/Solid**，无打包产物；宿主模块是 CommonJS（`require("@opencode/plugin")` / `require("@opencode/ui")` + `module.exports = plugin.defineWindow(...)`）。
-- 入口位置：右侧会话面板用 `ctx.AddPanel`，命令用 `ctx.AddCommand`（插件内 id 为 `open`，完整 id `project-memory.open`），左侧边栏用 `ctx.AddSlot({ at: "sidebar.section" })`（props 只有 `server`/`directory`，无 `sessionId`），标题栏 pill 可选 `ctx.AddTitlebarItem`（不是左侧栏；Side-Tabs 布局会移到 sidebar footer，本项目为避免左下角多出蓝色 pill 不注册它）；会话行菜单可另用 `ctx.AddMenuItem({ menu: "session.row" })`。
+- 入口位置：右侧会话面板用 `ctx.AddPanel`，命令用 `ctx.AddCommand`（插件内 id 为 `open`，完整 id `project-memory.open`），左侧边栏用 `ctx.AddSlot({ at: "sidebar.section" })`（props 只有 `server`/`directory`，无 `sessionId`），入口文案为「记忆」并仿导航行样式；不注册 `AddTitlebarItem`（Side-Tabs 布局会移到 sidebar footer，左下角多出蓝色 pill）；会话行菜单可另用 `ctx.AddMenuItem({ menu: "session.row" })`。
 - 远程 bundle 上限：512 文件、单文件 2 MiB、合计 16 MiB，仅限宿主白名单扩展名；
 - GUI 目标 contract 1.22，`@opencode/plugin` devDependency 已升到 `^2.6.6`（`gui-experimental` 类型已就绪）；本地目录插件调试 GUI 需在 `node_modules/@north30-dev/opencode-project-memory` 建指向仓库根的符号链接并重启开发服务（否则服务端解析 `./gui-experimental` 会报 Cannot find package）；改 `gui/` 后在 Desktop 插件页点 Reload（会重新确认信任）；
 - 0.2.0 仍保持零运行时依赖、无网络；向量检索的嵌入方案、索引细节和 NFR-1/2/3 变更留到向量阶段开工前再决策并同步文档。

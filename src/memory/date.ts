@@ -14,13 +14,37 @@ export function shiftLocalDays(days: number, now: Date = new Date()): string {
   return todayLocal(shifted)
 }
 
+/** 是否为真实存在的 YYYY-MM-DD（格式正确且是有效日历日期）。 */
+export function isValidDate(date: string): boolean {
+  return parseDate(date) !== undefined
+}
+
 /**
  * 校验 memory_append 的 date 参数：必须是真实存在的 YYYY-MM-DD，
  * 且不能是未来日期（design.md 7）。
  */
 export function assertDateAllowed(date: string, now: Date = new Date()): void {
+  assertValidDate(date)
+  if (date > todayLocal(now)) throw new Error(`不能写入未来日期：${date}`)
+}
+
+/** 读取场景（readDaily）的日期校验：与写入一致，但文案是“读取”。 */
+export function assertReadableDate(date: string, now: Date = new Date()): void {
+  assertValidDate(date)
+  if (date > todayLocal(now)) throw new Error(`不能读取未来日期：${date}`)
+}
+
+function assertValidDate(date: string): void {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    if (parseDate(date) !== undefined) return
+    throw new Error(`日期不存在：${date}`)
+  }
+  throw new Error(`日期格式无效：${date}，应为 YYYY-MM-DD`)
+}
+
+function parseDate(date: string): { year: number; month: number; day: number } | undefined {
   const match = DATE_PATTERN.exec(date)
-  if (!match) throw new Error(`日期格式无效：${date}，应为 YYYY-MM-DD`)
+  if (!match) return undefined
 
   const year = Number(match[1])
   const month = Number(match[2])
@@ -31,8 +55,7 @@ export function assertDateAllowed(date: string, now: Date = new Date()): void {
     parsed.getMonth() !== month - 1 ||
     parsed.getDate() !== day
   ) {
-    throw new Error(`日期不存在：${date}`)
+    return undefined
   }
-
-  if (date > todayLocal(now)) throw new Error(`不能写入未来日期：${date}`)
+  return { year, month, day }
 }

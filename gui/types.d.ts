@@ -68,3 +68,18 @@ interface GuiPanelActions {
   setScope(scope: GuiSearchScope): void
   search(): void
 }
+
+interface GuiControllerDeps {
+  readonly queryEditor: Editor
+  readonly i18n: Pick<I18nService, "T">
+  rpc(method: string, input: unknown, options?: ServerRequestOptions): Promise<GuiRpcResponse>
+  spawn(run: () => Promise<void>): void
+  fire(): void
+}
+
+interface GuiController {
+  readonly actions: GuiPanelActions
+  getState(): GuiState
+  render(sessionID: string, directory: string): void
+  focus(sessionID: string, directory: string): void
+}

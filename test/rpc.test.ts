@@ -214,6 +214,13 @@ describe("registerMemoryRpc", () => {
         expect(result.type).toBe("invalid_date")
         expect(result.data?.date).toBe(date)
       }
+
+      const future = (await harness
+        .handlers()
+        .readDaily?.({ sessionID: "s1", date: "2999-01-01" }, callContext())) as {
+        message: string
+      }
+      expect(future.message).toContain("不能读取未来日期")
     })
   })
 

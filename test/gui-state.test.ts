@@ -66,6 +66,7 @@ interface StateModule {
   ): GuiState
   applySearchSuccess(state: GuiState, raw: unknown): GuiState
   applySearchFailure(state: GuiState, message: string): GuiState
+  cancelSearchLoading(state: GuiState): GuiState
   setTab(state: GuiState, tab: "memory" | "daily" | "search"): GuiState
   setSearchMode(state: GuiState, mode: "keyword" | "semantic" | "hybrid"): GuiState
   setSearchScope(state: GuiState, scope: "all" | "memory" | "daily"): GuiState
@@ -185,6 +186,46 @@ describe("gui state", () => {
     expect(failed.search.status).toBe("error")
     expect(failed.search.error).toBe("boom")
     expect(failed.search.hits).toHaveLength(1)
+
+    const cancelled = state.cancelSearchLoading(started)
+    expect(cancelled.search.status).toBe("idle")
+    expect(cancelled.search.error).toBe("")
+    expect(state.cancelSearchLoading(succeeded)).toBe(succeeded)
+  })
+
+  test("applySearchSuccess 对 hits 做保守归一化", () => {
+    const input = state.applySearchStarted(readyState(), {
+      query: "deploy",
+      mode: "keyword",
+      scope: "all",
+    })
+    const output = state.applySearchSuccess(input, {
+      degraded: false,
+      hits: [
+        { path: "missing-id" },
+        {
+          path: "/repo/MEMORY.md",
+          chunkID: "c1",
+          source: "weird",
+          score: "NaN",
+          lines: [1, "x", 3],
+          snippet: undefined,
+          heading: "架构",
+          date: 123,
+        },
+      ],
+    })
+    expect(output.search.hits).toEqual([
+      {
+        path: "/repo/MEMORY.md",
+        chunkID: "c1",
+        source: "keyword",
+        score: 0,
+        lines: [1, 3],
+        snippet: "",
+        heading: "架构",
+      },
+    ])
   })
 
   test("tab 与搜索模式/范围的状态切换", () => {
@@ -203,6 +244,12 @@ describe("gui state", () => {
     expect(state.parseRpcError({ ok: false, error: "offline" })).toBe("offline")
     expect(state.parseRpcError({ ok: false, json: { message: "invalid_date" } })).toBe(
       "invalid_date",
+    )
+    expect(
+      state.parseRpcError({ ok: false, error: "generic", json: { message: "query 无效" } }),
+    ).toBe("query 无效")
+    expect(state.parseRpcError({ ok: false, error: "generic", json: { text: "json text" } })).toBe(
+      "json text",
     )
     expect(state.parseRpcError({ ok: false, status: 500, text: "" })).toBe("HTTP 500")
     expect(state.parseRpcError(undefined)).toBe("no response")

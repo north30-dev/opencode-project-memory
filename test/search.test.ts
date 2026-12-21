@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { describe, expect, test } from "bun:test"
 import { memoryPathsForRoot } from "../src/memory/paths.ts"
-import { searchMemory } from "../src/memory/search/index.ts"
+import { listDailyDates, searchMemory } from "../src/memory/search/index.ts"
 import { withTempDir } from "./support/temp.ts"
 
 async function seedMemory(dir: string): Promise<void> {
@@ -85,6 +85,24 @@ describe("searchMemory", () => {
 
       const output = await searchMemory(paths, { query: "deploy", scope: "daily" })
       expect(output).toEqual({ mode: "keyword", degraded: false, hits: [] })
+    })
+  })
+
+  test("listDailyDates 过滤日历日期非法与未来日期的文件", async () => {
+    await withTempDir(async (dir) => {
+      const paths = memoryPathsForRoot(dir)
+      await mkdir(paths.dailyDir, { recursive: true })
+      for (const date of ["2020-02-29", "2026-02-30", "2026-12-21", "2026-12-22", "2999-01-01"]) {
+        await writeFile(paths.dailyFile(date), `# ${date}\n\n- 10:00 — deploy\n`, "utf8")
+      }
+      await writeFile(join(paths.dailyDir, "not-a-date.md"), "# x\n", "utf8")
+
+      const now = new Date(2026, 11, 21, 12, 0, 0)
+      expect(await listDailyDates(paths, now)).toEqual(["2020-02-29", "2026-12-21"])
+
+      const output = await searchMemory(paths, { query: "deploy", scope: "daily" })
+      expect(output.hits.map((hit) => hit.date)).not.toContain("2026-02-30")
+      expect(output.hits.map((hit) => hit.date)).not.toContain("2999-01-01")
     })
   })
 })

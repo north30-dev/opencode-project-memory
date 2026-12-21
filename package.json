@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "@north30-dev/opencode-project-memory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Project-scoped markdown memory for OpenCode: MEMORY.md injected, daily logs on demand",
   "type": "module",
   "exports": {
@@ -23,7 +23,7 @@
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "bun test && tsc --noEmit && prettier --check ."
+    "check": "bun test && tsc --noEmit && tsc --noEmit -p gui/tsconfig.json && prettier --check . && node scripts/check-gui-bundle.mjs"
   },
   "devDependencies": {
     "@opencode/plugin": "^2.6.6",

@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test"
-import { assertDateAllowed, shiftLocalDays, todayLocal } from "../src/memory/date.ts"
+import {
+  assertDateAllowed,
+  assertReadableDate,
+  isValidDate,
+  shiftLocalDays,
+  todayLocal,
+} from "../src/memory/date.ts"
 
 const NOW = new Date(2026, 11, 15, 10, 30)
 
@@ -27,5 +33,19 @@ describe("date", () => {
     for (const value of ["2026-2-1", "15-12-2026", "2026-02-30", "2025-02-29", "abc"]) {
       expect(() => assertDateAllowed(value, NOW)).toThrow()
     }
+  })
+
+  test("读取日期校验使用读取文案", () => {
+    expect(() => assertReadableDate("2026-12-15", NOW)).not.toThrow()
+    expect(() => assertReadableDate("2026-12-16", NOW)).toThrow("不能读取未来日期")
+    expect(() => assertReadableDate("2026-02-30", NOW)).toThrow("日期不存在")
+    expect(() => assertReadableDate("2026/12/15", NOW)).toThrow("日期格式无效")
+  })
+
+  test("isValidDate 只接受真实存在的日期", () => {
+    expect(isValidDate("2020-02-29")).toBe(true)
+    expect(isValidDate("2026-02-30")).toBe(false)
+    expect(isValidDate("2026-12-15")).toBe(true)
+    expect(isValidDate("2026-12-15.md")).toBe(false)
   })
 })
