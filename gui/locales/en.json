@@ -1,5 +1,6 @@
 {
-  "open": "Open project memory",
+  "open": "Memory",
+  "command.open": "Open project memory",
   "title": "Project Memory",
   "refresh": "Refresh",
   "loading": "Loading…",

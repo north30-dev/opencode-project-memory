@@ -192,21 +192,12 @@ module.exports = plugin.defineWindow((ctx) => {
 
   ctx.AddCommand({
     id: "open",
-    title: I18n.T("open"),
+    title: I18n.T("command.open"),
     description: I18n.T("title"),
     run: () => Layout.OpenPanel("main"),
   })
 
-  ctx.AddTitlebarItem({
-    id: "toggle",
-    show: () => ({
-      label: I18n.T("title"),
-      icon: "brain",
-      pressed: Layout.PanelState("main") === "visible",
-    }),
-    run: () => Layout.TogglePanel("main"),
-  })
-
+  // 不加 AddTitlebarItem：Side-Tabs 布局下它会被宿主放到左侧边栏底部，出现一个额外的 pill 按钮。
   ctx.AddPanel({
     id: "main",
     title: I18n.T("title"),

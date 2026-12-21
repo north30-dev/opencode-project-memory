@@ -623,7 +623,8 @@ module.exports = plugin.defineWindow((ctx) => {
 - 状态迁移与格式化集中在 `gui/state.ts`（纯函数、可在 `bun test` 中经 `require` 测试）；`gui/panel.ts` 只负责把状态映射成 `ui.*` 树；
 - 所有数据来自 `Server.RpcAsync`；不碰 `Workspace` / `App` 文件 API；CI 额外 grep `GetService("Workspace")` / `DataFileAsync` / `GetService("Process")`；
 - 左侧边栏入口用 `ctx.AddSlot`，槽位为 `sidebar.section` / `sidebar.header` / `sidebar.footer`（`SidebarSlotProps` 只有 `server` / `directory`，按项目作用域渲染，不要依赖 `sessionId`）；会话行菜单可另用 `ctx.AddMenuItem({ menu: "session.row", ... })`；
-- 右侧会话面板用 `ctx.AddPanel`，从侧栏 `+` 菜单、命令或 `Layout.OpenPanel("main")` 打开；`AddTitlebarItem` 是标题栏末端 pill（Side-Tabs 布局下 1.22 会移到 sidebar footer，除非 `alwaysInTitlebar: true`），不能替代左侧栏入口；
+- 宿主契约 1.22 没有把插件项插入「新建会话/主页/搜索会话/自动化」内建导航组的槽位；`sidebar.section` 只能渲染为独立的自定义 section，因此入口显示为同名导航行样式的「记忆」，无法与内建四项混排；侧边栏行用 `ui.row`（`h: 32`、`px: 8`、`gap: 10`、`radius: 6`、`hover: surface-hover`、`icon-weak` + 13pt `text-base`）而不是 `ui.button`，避免居中与粗体样式；
+- 右侧会话面板用 `ctx.AddPanel`，从侧栏入口、命令或 `Layout.OpenPanel("main")` 打开；不使用 `AddTitlebarItem`：它是标题栏末端 pill，Side-Tabs 布局下会被移到 sidebar footer，造成左下角多出一个蓝色按钮；
 - 三个视图：长期记忆 `ui.markdown`、每日日志列表 + `ui.markdown`、搜索结果列表（路径 + 行号 + 片段）；
 - 不引入 React/Solid/JSX 运行时；需要 JSX 时宿主用 `__rune_jsx` 直接编译 TSX，但 0.2.0 用 `ui.*` 函数即可；
 - i18n：`locales/zh.json`、`locales/en.json`，`I18n.T` 读取。

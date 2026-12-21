@@ -1,5 +1,6 @@
 {
-  "open": "打开项目记忆",
+  "open": "记忆",
+  "command.open": "打开项目记忆",
   "title": "项目记忆",
   "refresh": "刷新",
   "loading": "加载中…",
