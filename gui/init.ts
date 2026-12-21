@@ -68,7 +68,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const res = await Server.RpcAsync(RPC_ID, "overview", { sessionID })
         if (state.session !== sessionID) return
         if (stateLib.isRpcOk(res)) {
-          state = stateLib.applyOverviewSuccess(state, res.json)
+          state = stateLib.applyOverviewSuccess(state, stateLib.rpcOutput(res))
         } else {
           state = stateLib.applyOverviewFailure(state, stateLib.parseRpcError(res))
         }
@@ -94,7 +94,8 @@ module.exports = plugin.defineWindow((ctx) => {
         const res = await Server.RpcAsync(RPC_ID, "readDaily", { sessionID, date })
         if (state.session !== sessionID) return
         if (stateLib.isRpcOk(res)) {
-          const content = typeof res.json?.content === "string" ? res.json.content : ""
+          const output = stateLib.rpcOutput(res)
+          const content = typeof output?.content === "string" ? output.content : ""
           state = stateLib.applyDailySuccess(state, date, content)
         } else {
           state = stateLib.applyDailyFailure(state, date, stateLib.parseRpcError(res))
@@ -145,7 +146,7 @@ module.exports = plugin.defineWindow((ctx) => {
         })
         if (seq !== searchSeq || state.session !== sessionID) return
         if (stateLib.isRpcOk(res)) {
-          state = stateLib.applySearchSuccess(state, res.json)
+          state = stateLib.applySearchSuccess(state, stateLib.rpcOutput(res))
         } else {
           state = stateLib.applySearchFailure(state, stateLib.parseRpcError(res))
         }

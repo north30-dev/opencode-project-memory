@@ -71,6 +71,7 @@ interface StateModule {
   setSearchScope(state: GuiState, scope: "all" | "memory" | "daily"): GuiState
   parseRpcError(response: unknown): string
   isRpcOk(response: unknown): boolean
+  rpcOutput(response: unknown): unknown
   formatLines(lines: readonly number[] | undefined): string
   hitTitle(hit: SearchHit): string
 }
@@ -205,6 +206,16 @@ describe("gui state", () => {
     )
     expect(state.parseRpcError({ ok: false, status: 500, text: "" })).toBe("HTTP 500")
     expect(state.parseRpcError(undefined)).toBe("no response")
+
+    expect(state.rpcOutput({ ok: true, json: { output: { memory: "x" } } })).toEqual({
+      memory: "x",
+    })
+    expect(state.rpcOutput({ ok: true, json: { data: { output: { content: "y" } } } })).toEqual({
+      content: "y",
+    })
+    expect(state.rpcOutput({ ok: true, json: { output: null } })).toBeNull()
+    expect(state.rpcOutput({ ok: true, json: { memory: "z" } })).toEqual({ memory: "z" })
+    expect(state.rpcOutput(null)).toBeUndefined()
 
     expect(state.formatLines([3, 3])).toBe("L3")
     expect(state.formatLines([3, 5])).toBe("L3\u2013L5")

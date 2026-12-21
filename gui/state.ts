@@ -160,6 +160,19 @@ function isRpcOk(response: unknown): response is GuiRpcResponse & { json: unknow
   return isRecord(response) && response.ok === true && response.json !== undefined
 }
 
+/**
+ * Server.RpcAsync 的 json 是 HTTP 响应体，成功时服务端把 handler 返回值包在
+ * `{ output: ... }` 中（部分版本为 `{ data: { output: ... } }`）；兼容未包装的情况。
+ */
+function rpcOutput(response: unknown): unknown {
+  if (!isRecord(response)) return undefined
+  if (!isRecord(response.json)) return response.json
+  const body = response.json
+  if (body.output !== undefined) return body.output
+  if (isRecord(body.data) && body.data.output !== undefined) return body.data.output
+  return body
+}
+
 function formatLines(lines: readonly number[] | undefined): string {
   if (!Array.isArray(lines) || lines.length === 0) return ""
   const start = lines[0]
@@ -192,6 +205,7 @@ module.exports = {
   setSearchScope,
   parseRpcError,
   isRpcOk,
+  rpcOutput,
   formatLines,
   hitTitle,
 }

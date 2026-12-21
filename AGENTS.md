@@ -28,7 +28,7 @@
 - GUI 使用宿主 `@opencode/ui` 的 `ui.*` 节点 + `ctx.CreateSignal()`，**不使用 React/Solid**，无打包产物；宿主模块是 CommonJS（`require("@opencode/plugin")` / `require("@opencode/ui")` + `module.exports = plugin.defineWindow(...)`）。
 - 入口位置：右侧会话面板用 `ctx.AddPanel`，命令用 `ctx.AddCommand`（插件内 id 为 `open`，完整 id `project-memory.open`），左侧边栏用 `ctx.AddSlot({ at: "sidebar.section" })`（props 只有 `server`/`directory`，无 `sessionId`），标题栏 pill 可选 `ctx.AddTitlebarItem`（不是左侧栏）；会话行菜单可另用 `ctx.AddMenuItem({ menu: "session.row" })`。
 - 远程 bundle 上限：512 文件、单文件 2 MiB、合计 16 MiB，仅限宿主白名单扩展名；
-- GUI 目标 contract 1.22，`@opencode/plugin` devDependency 已升到 `^2.6.6`（`gui-experimental` 类型已就绪）；
+- GUI 目标 contract 1.22，`@opencode/plugin` devDependency 已升到 `^2.6.6`（`gui-experimental` 类型已就绪）；本地目录插件调试 GUI 需在 `node_modules/@north30-dev/opencode-project-memory` 建指向仓库根的符号链接并重启开发服务（否则服务端解析 `./gui-experimental` 会报 Cannot find package）；改 `gui/` 后在 Desktop 插件页点 Reload（会重新确认信任）；
 - 0.2.0 仍保持零运行时依赖、无网络；向量检索的嵌入方案、索引细节和 NFR-1/2/3 变更留到向量阶段开工前再决策并同步文档。
 
 ## 事实来源

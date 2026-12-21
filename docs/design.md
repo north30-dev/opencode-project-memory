@@ -475,6 +475,7 @@ export async function registerMemoryRpc(
 - 所有方法**只用 `sessionID` 定位项目根**，不接受 path 参数（FR-10.8）；
 - JSON Schema 在类型层只推导出 `unknown`，handler 内需自行做运行时参数校验（`invalid_input`）；
 - 业务错误统一用声明的 `errors` 返回：`invalid_date`、`invalid_input`、`unavailable`（路径解析失败、文件 IO 失败）；不把异常原文抛给 GUI；
+- 实测发现：服务端 RPC 成功响应的 HTTP body 会把 handler 返回值包在 `{ output: ... }` 中（GUI `Server.RpcAsync` 的 `json` 即该 body），GUI 侧必须经 `rpcOutput()` 解包，兼容 `{ output }`、`{ data: { output } }` 与未包装；
 - `search` 的 `mode`/`degraded`/`score`/`chunkID` 从第一版就存在，向量阶段只换 provider；
 - `registration.events.emit("updated", ...)` 可在后续写操作后通知 GUI 刷新；
 - `cleanup` 中调用 `registration.dispose()`；`ctx.rpc` 不可用（旧版服务端）时记录 warn 并跳过注册，注入/工具/命令不受影响；
