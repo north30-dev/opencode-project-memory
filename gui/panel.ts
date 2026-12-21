@@ -187,12 +187,13 @@ function renderSearch(
   return ui.col({ w: "full", grow: 1, gap: 10 }, [
     ui.row({ w: "full", gap: 8, align: "center" }, [
       ui.field({
+        key: "memory-search",
         editor: actions.queryEditor,
         placeholder: i18n.T("search.placeholder"),
         icon: "magnifying-glass",
         clearable: true,
         grow: 1,
-        onSubmit: view.Handler(() => actions.search()),
+        shrink: true,
       }),
       ui.button({
         text: i18n.T("search.run"),

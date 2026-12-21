@@ -56,7 +56,7 @@ npx prettier --check .     # 格式检查；docs/ 在 .prettierignore 中
 - `ctx.session.hook("context", fn)` 里用 `event.system.push({ type: "text", text })` 注入。
 - `ctx.tool.transform` 的回调必须同步；工具用 JSON Schema 描述入参，`execute` 可 async，返回 `{ content }`。
 - `ctx.tool.transform` 中 `editor.namespace()` + `options.namespace` 生成 `memory_append` 与 `memory_search`。
-- `ctx.command.transform(editor => editor.add({ name, description, execute }))`，命令名不带 `/`。
+- `ctx.command.transform(editor => editor.add({ name, description, execute }))`，命令名不带 `/`；现有 `/memory-init`、`/memory-consolidate`、`/memory-search`。
 - 命令结果用 `ctx.session.synthetic(...)`（不触发模型）；需要模型动手时用 `ctx.session.prompt(...)`。
 - `ctx.event.subscribe({ types, signal })` 返回 `AsyncIterable`，需后台消费并在 cleanup 中 abort。
 - `ctx` 没有 `log`；统一走 `src/log.ts`，`OPENCODE_PROJECT_MEMORY_DEBUG=1` 打开 debug。

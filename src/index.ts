@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 import { registerConsolidateCommand } from "./commands/consolidate.ts"
 import { registerInitCommand } from "./commands/init.ts"
+import { registerSearchCommand } from "./commands/search.ts"
 import { buildInjection } from "./instructions.ts"
 import type { MemoryState } from "./instructions.ts"
 import { errorMessage, log } from "./log.ts"
@@ -229,6 +230,7 @@ const plugin = {
 
     await registerInitCommand(ctx, options)
     await registerConsolidateCommand(ctx)
+    await registerSearchCommand(ctx)
 
     let rpcRegistration: { dispose: () => Promise<void> } | undefined
     if (typeof ctx.rpc?.register === "function") {

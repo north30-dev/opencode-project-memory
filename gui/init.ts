@@ -27,6 +27,9 @@ module.exports = plugin.defineWindow((ctx) => {
   }
   const controller: GuiController = makeController(deps)
 
+  queryEditor.Changed.Connect(() => changed.Fire())
+  queryEditor.Submitted.Connect(() => controller.actions.search())
+
   // Left sidebar entry: slot props only carry server/directory, so it opens the
   // panel for the routed session via Layout.OpenPanel. Styled as a native
   // sidebar nav row (icon + label, left aligned, quiet hover fill).
@@ -78,7 +81,7 @@ module.exports = plugin.defineWindow((ctx) => {
       controller.render(props.sessionId, props.directory)
       return view.Memo(
         "project-memory",
-        `${props.sessionId}:${I18n.Locale().id}:${changed.Version()}`,
+        `${props.sessionId}:${I18n.Locale().id}:${changed.Version()}:${queryEditor.Version()}`,
         () => renderPanelTree(ui, view, props, controller.getState(), controller.actions, I18n),
       )
     },

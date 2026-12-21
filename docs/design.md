@@ -194,7 +194,8 @@ src/
 │       └── index.ts    # 选择 provider、降级与排序
 ├── commands/
 │   ├── init.ts         # /memory-init
-│   └── consolidate.ts  # /memory-consolidate
+│   ├── consolidate.ts  # /memory-consolidate
+│   └── search.ts       # /memory-search <query> [--scope/--mode/--limit]
 
 gui/                    # 仓库根，宿主直接加载，不参与服务端 bundle
 ├── plugin.toml         # id / contract / capabilities / entry
@@ -636,7 +637,8 @@ module.exports = plugin.defineWindow((ctx) => {
 - 右侧会话面板用 `ctx.AddPanel`，从侧栏入口、命令或 `Layout.OpenPanel("main")` 打开；不使用 `AddTitlebarItem`：它是标题栏末端 pill，Side-Tabs 布局下会被移到 sidebar footer，造成左下角多出一个蓝色按钮；
 - 三个视图：长期记忆 `ui.markdown`、每日日志列表 + `ui.markdown`、搜索结果列表（路径 + 行号 + 片段）；
 - 不引入 React/Solid/JSX 运行时；需要 JSX 时宿主用 `__rune_jsx` 直接编译 TSX，但 0.2.0 用 `ui.*` 函数即可；
-- i18n：`locales/zh.json`、`locales/en.json`，`I18n.T` 读取。
+- i18n：`locales/zh.json`、`locales/en.json`，`I18n.T` 读取；
+- 搜索输入框使用 `ctx.CreateEditor("")`：`queryEditor.Changed.Connect(() => changed.Fire())` 驱动重绘、`queryEditor.Submitted.Connect(() => actions.search())` 回车搜索，`view.Memo` 的 version 必须包含 `queryEditor.Version()`（否则输入不刷新），`ui.field` 带 `key` 且用 `grow: 1, shrink: true`。
 
 ---
 
@@ -702,6 +704,18 @@ module.exports = plugin.defineWindow((ctx) => {
 - 命令本身**不直接改文件**，改由 AI 用 Edit 完成（可审计、可回滚）；
 - 传入内容有上限（例如 30k 字符），超出时只取最近的若干天并说明截断；
 - 结果不保证确定性，因此 README 要提示"整理后请 review 一下 diff"。
+
+### 5.3.1 `/memory-search <query>`
+
+```text
+1. parseSearchCommand(prompt.text)：
+   - 关键词为剩余文本（必填）
+   - 可选 --scope=all|memory|daily（默认 all）、--mode=keyword|semantic|hybrid（默认 keyword）、--limit=N（默认 10，上限 50）
+   - 空查询返回用法；非法 scope/mode/limit 返回明确提示
+2. 解析项目根 → searchMemory(paths, { query, mode, scope, limit })
+3. formatSearchResults(output) → ctx.session.synthetic({ description: "memory-search" })
+4. 异常记日志并返回“搜索失败：...”，不抛到会话外
+```
 
 ### 5.4 会话生命周期
 
@@ -1042,6 +1056,7 @@ jobs:
 | `chunkMemory` / `chunkDaily` | 按 `##` 分段、按条目分段、空文件、标题边界、行号正确 |
 | `keywordSearch` | 标题加权、多词、大小写、日期倒序同分、snippet、limit |
 | `formatSearchResults` | 无结果、降级说明、路径/行号/标题/日期、多行缩进片段、空片段 |
+| `parseSearchCommand` / `/memory-search` | 默认参数、flags、上限截断、空查询/非法参数、daily scope 搜索、降级说明 |
 | `searchMemory` | keyword 正常；semantic/hybrid 在 0.2.0 降级并置 `degraded` |
 | `gui/state` 纯函数 | overview/search 响应 → 视图状态、错误态、空态 |
 
@@ -1121,7 +1136,7 @@ jobs:
 | `ctx.session.instructions.entry.put / list` | 会话启动时写入 instruction；兜底前检查是否已存在（单条值上限 256KB） |
 | `ctx.session.hook("context", fn)` | 旧会话/加载竞态的兜底注入（`event.system.push({ type: "text", text })`） |
 | `ctx.tool.transform(editor => ...)` | 注册 `memory_append`、`memory_search`；`editor.namespace()` 定义 Code Mode 命名空间 |
-| `ctx.command.transform(editor => ...)` | 注册 `/memory-init`、`/memory-consolidate` |
+| `ctx.command.transform(editor => ...)` | 注册 `/memory-init`、`/memory-consolidate`、`/memory-search` |
 | `ctx.event.subscribe({ types, signal })` | `session.created` 注入、`session.deleted` 清理缓存与标记 |
 | `ctx.session.prompt({ sessionID, text, delivery })` | 命令向会话注入指令 |
 | `Rpc.define` / `ctx.rpc.register`（`@opencode/plugin/rpc`） | 声明并注册 `project-memory` RPC（`overview` / `readDaily` / `search`） |

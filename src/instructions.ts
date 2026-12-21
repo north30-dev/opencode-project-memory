@@ -26,7 +26,7 @@ const RULES = `## 项目记忆
 
 规则：
 1. 追加当天日志用 memory_append(target="daily", content="...")，会自动加时间戳
-2. 回忆历史细节、daily 记录或项目约定时用 memory_search(query="...", scope="all|memory|daily")，返回路径、行号与片段；需要全文再用 Read 打开
+2. 回忆历史细节、daily 记录或项目约定时用 memory_search(query="...", scope="all|memory|daily")，返回路径、行号与片段；需要全文再用 Read 打开（手动查找可用 /memory-search <关键词>）
 3. 修改长期记忆直接用 Edit 改 ${MEMORY_FILE_HINT}；改之前先合并去重，保持精炼
 4. 写入 daily 的时机：完成一个可交付改动、做出技术决策、踩到坑、用户给出偏好
 5. 写入 MEMORY.md 的时机：跨会话仍然成立的约定/决策/坑；一次性细节留在 daily

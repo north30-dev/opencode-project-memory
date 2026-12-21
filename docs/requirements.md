@@ -167,6 +167,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-5.3 | `/memory-consolidate [days]`：让 AI 读取最近 N 天 daily，合并去重改写 `MEMORY.md` | P1 |
 | FR-5.4 | `days` 默认 7，上限 90；非法值回落默认值并说明 | P1 |
 | FR-5.5 | 无日志时不产生任何写入，仅回复"无可整理内容" | P1 |
+| FR-5.6 | `/memory-search <query> [--scope=all\|memory\|daily] [--mode=keyword\|semantic\|hybrid] [--limit=N]`：调用关键词检索并以合成消息返回路径、行号与片段；空查询返回用法，非法参数返回明确提示 | P1 |
 
 ### FR-6 配置
 
@@ -288,6 +289,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | AC-18 | 服务端插件加载失败 | GUI 不出现，服务端其他功能与记忆文件不受影响 |
 | AC-19 | 0.2.0 断网运行 | 面板与关键词检索正常工作，无任何网络请求 |
 | AC-20 | 会话中让 AI 查找某条历史记录或约定 | AI 调用 `memory_search`，返回匹配的路径、行号与片段；`semantic`/`hybrid` 请求给出降级说明且仍返回关键词结果 |
+| AC-21 | 执行 `/memory-search deploy --scope=daily` | 返回匹配的 daily 路径、行号与片段；空查询显示用法 |
 
 ---
 
