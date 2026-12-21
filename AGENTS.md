@@ -10,7 +10,23 @@
 └── daily/YYYY-MM-DD.md    # 按需读取的日志，从不注入
 ```
 
-**当前状态：骨架已实现，CI 已通过，零运行时依赖，未发布。** `src/`、`test/`、`.github/workflows/ci.yml` 已就绪；还没有 SECURITY.md 与 publish 流程。发布名不能用无 scope 的 `opencode-project-memory`（已被一个 V1 包占用，且该包在 OpenCode 2.x 下不可用）。
+**当前状态：0.1.0 功能与发布准备已完成，CI 已通过，零运行时依赖，尚未打 tag / 发布。** `src/`、`test/`、`.github/workflows/ci.yml`、`SECURITY.md`、`publish.yml` 均已就绪；开发环境运行时与桌面端均为 OpenCode 2.6.6。发布名不能用无 scope 的 `opencode-project-memory`（已被一个 V1 包占用，且该包在 OpenCode 2.x 下不可用）。
+
+## 开发计划
+
+当前进入 0.1.0 发布收尾；0.2.0（Desktop GUI + 关键词检索）需求与设计已写入 `docs/requirements.md` v1.2 / `docs/design.md` v1.2。后续开发顺序：
+
+1. **Desktop GUI 部分**：新增 `gui/plugin.toml` + `gui/init.ts`，在 `package.json` 增加 `./gui-experimental` 导出（指向 `plugin.toml`）与 `./rpc` 导出，注册面板/命令/入口。
+2. **GUI 与检索并行在 0.2.0 落地**：先服务端 `rpc.ts` + 搜索抽象/分块/关键词实现，再只读 GUI 面板（长期记忆/日志/搜索）；写入类操作与向量检索留到后续版本。
+
+已确认的约束（详见 docs/design.md §1.4、§4.6–4.8）：
+
+- GUI 由 Windows Desktop 2.6.x 从 WSL 服务端按 `/api/plugin/gui?include=files` 拉取，不在 Windows 侧复制或构建；
+- GUI 只申请 `server-rpc`，**只能走 `Server.RpcAsync`**，禁止 `Workspace`/`App` 文件 API；
+- GUI 使用宿主 `@opencode/ui` 的 `ui.*` 节点 + `ctx.CreateSignal()`，**不使用 React/Solid**，无打包产物；
+- 远程 bundle 上限：512 文件、单文件 2 MiB、合计 16 MiB，仅限宿主白名单扩展名；
+- GUI 目标 contract 1.22，开发前把 `@opencode/plugin` devDependency 升到 `^2.6.6`（当前 node_modules 仍是 2.5.1，还没有 `gui-experimental` 类型）；
+- 0.2.0 仍保持零运行时依赖、无网络；向量检索的嵌入方案、索引细节和 NFR-1/2/3 变更留到向量阶段开工前再决策并同步文档。
 
 ## 事实来源
 
@@ -31,7 +47,7 @@ npx prettier --check .     # 格式检查；docs/ 在 .prettierignore 中
 
 `npm test` 调用的是全局 `bun`，本机未安装时会失败；用 `npx bun test`。
 
-## 已核对的 OpenCode API（@opencode/plugin 2.5.1）
+## 已核对的 OpenCode API（运行时 2.6.6；类型包 @opencode/plugin 2.5.1）
 
 - `ctx.session.get({ sessionID })` → `SessionInfo.location.directory` 是会话目录；`ctx.location` 只是插件实例位置。
 - `ctx.session.hook("context", fn)` 里用 `event.system.push({ type: "text", text })` 注入。
@@ -42,7 +58,8 @@ npx prettier --check .     # 格式检查；docs/ 在 .prettierignore 中
 - `ctx.event.subscribe({ types, signal })` 返回 `AsyncIterable`，需后台消费并在 cleanup 中 abort。
 - `ctx` 没有 `log`；统一走 `src/log.ts`，`OPENCODE_PROJECT_MEMORY_DEBUG=1` 打开 debug。
 - `Plugin.define(p)` 只是 `return p`；入口用 `import type` + `satisfies Plugin.Plugin`，不要把 `@opencode/plugin` 改成值导入（会把它和 221 个传递依赖变成用户的安装成本）。
-- 已在 OpenCode 2.5.1 实测：本地目录插件加载、TS 源码直出、源文件改动触发插件重载；`context` 注入、`memory` 命名空间工具、`/memory-init` 与 `/memory-consolidate` 均可用（design.md 附录 B 的 V6/V7）。
+- 已在 OpenCode 2.5.1 首次实测，当前运行时 2.6.6 已加载运行：本地目录插件加载、TS 源码直出、源文件改动触发插件重载；`context` 注入、`memory` 命名空间工具、`/memory-init` 与 `/memory-consolidate` 均可用（design.md 附录 B 的 V6/V7）。
+- GUI 开发需要 @opencode/plugin 2.6.x 的类型与 `gui-experimental` schema；当前 node_modules 仍是 2.5.1，动 GUI 前先升级 devDependency。
 
 ## 硬性约束（容易踩错）
 

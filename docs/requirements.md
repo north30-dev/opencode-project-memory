@@ -2,10 +2,10 @@
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | v1.1 |
-| 日期 | 2026-12-15 |
-| 状态 | 已实现 |
-| 目标版本 | 0.1.0 |
+| 文档版本 | v1.2 |
+| 日期 | 2026-12-21 |
+| 状态 | 0.1.0 已实现；GUI 与检索为规划中 |
+| 目标版本 | 0.2.0（GUI + 关键词检索）；后续版本（向量检索） |
 | 关联文档 | [方案设计](./design.md) |
 
 > 本文档描述"做什么、为什么做、做到什么程度算完成"。实现细节、模块划分、发布流程见 `design.md`。
@@ -192,22 +192,57 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-8.2 | 记忆读写失败时输出 error 日志，包含路径与原因 | P0 |
 | FR-8.3 | 不吞异常：配置类致命错误直接抛出，让"插件没加载"可观测 | P1 |
 
+### FR-9 桌面端 GUI（0.2.0）
+
+| ID | 需求 | 优先级 |
+|---|---|---|
+| FR-9.1 | 通过 `package.json` 的 `./gui-experimental` 暴露 `gui/plugin.toml`；GUI 由 Desktop 从服务端拉取，不在客户端复制或构建 | P0 |
+| FR-9.2 | 只申请 `capabilities = ["server-rpc"]`；不申请 `workspace-write`、`network`、`process`、`terminal` | P0 |
+| FR-9.3 | 提供一个"项目记忆"面板，含三个视图：长期记忆、每日日志、搜索 | P0 |
+| FR-9.4 | 面板所需的全部数据通过服务端 RPC 获取；GUI 不得直接读取工作区文件 | P0 |
+| FR-9.5 | 0.2.0 面板只读；写入（追加 daily、触发 consolidate、编辑 `MEMORY.md`）留到后续版本 | P1 |
+| FR-9.6 | 通过命令与标题栏/侧边栏入口打开面板；命令 id 为 `project-memory.open` | P1 |
+| FR-9.7 | 文案走宿主 i18n，提供 `locales/zh.json` 与 `locales/en.json`，缺失时回退 en | P2 |
+| FR-9.8 | 目标宿主为 OpenCode Desktop 2.6.x（GUI contract 1.22）；宿主不支持时 GUI 不加载，服务端功能不受影响 | P0 |
+| FR-9.9 | GUI 页面使用宿主提供的 `ui.*` 声明式节点与 `ctx.CreateSignal()`，不引入 React/Solid 等前端框架，不增加打包步骤 | P0 |
+
+### FR-10 RPC 与检索（0.2.0，预留向量检索）
+
+| ID | 需求 | 优先级 |
+|---|---|---|
+| FR-10.1 | 导出 `./rpc`，RPC id 固定为 `project-memory`，由服务端 `ctx.rpc.register` 实现 | P0 |
+| FR-10.2 | `overview`：返回 `MEMORY.md` 全文、字符数、daily 列表（日期、条目数、修改时间）、项目根 | P0 |
+| FR-10.3 | `readDaily`：按 `YYYY-MM-DD` 读取某天日志；非法/未来日期拒绝，文件不存在返回空结果而非错误 | P0 |
+| FR-10.4 | `search`：入参含 `query`、`mode`（`keyword` / `semantic` / `hybrid`）、`scope`、`limit`、`sessionID`；出参含 `mode`、`degraded`、`hits[]` | P0 |
+| FR-10.5 | `hits[]` 固定包含 `path`、`lines`、`snippet`、`score`、`chunkID`、`source`，并可带 `date`、`heading`，为向量排序预留 | P0 |
+| FR-10.6 | 0.2.0 只实现 `keyword` 检索；请求 `semantic`/`hybrid` 时降级为 `keyword` 并置 `degraded: true`，不报错 | P0 |
+| FR-10.7 | 分块规则固定：`MEMORY.md` 按 `##` 分段，daily 按 `- HH:MM — ` 条目分段；关键词与向量共用同一分块结果 | P0 |
+| FR-10.8 | RPC 必须复用服务端的会话 → 项目根解析；不接受客户端传入文件路径 | P0 |
+| FR-10.9 | 所有 RPC 方法返回结构化错误（类型 + 消息），不得把异常原文直接抛给 GUI | P1 |
+| FR-10.10 | 写入类 RPC（`appendDaily`、`consolidate`）在 0.2.0 不提供；后续实现时复用 `memory/store.ts` 的追加与原子写 | P1 |
+| FR-10.11 | 向量索引目录固定为 `<记忆根>/.index/`，索引 schema 带版本号与嵌入模型标识；0.2.0 不创建 | P2 |
+| FR-10.12 | 检索层以 `SearchProvider` / `EmbeddingProvider` 接口隔离；0.2.0 只有 `KeywordProvider` | P0 |
+
+
 ---
 
 ## 6. 非功能需求
 
 | ID | 需求 | 指标 |
 |---|---|---|
-| NFR-1 | 零运行时依赖 | 无 `dependencies`（`@opencode/plugin` 仅作类型检查的 devDependency）；不引入向量库、嵌入模型、数据库 |
-| NFR-2 | 无网络请求 | 代码中不得出现 `fetch` / `http` / `net` 调用 |
-| NFR-3 | 包体积 | 解压后 < 50 KB |
+| NFR-1 | 零运行时依赖 | 无 `dependencies`（`@opencode/plugin` 仅作类型检查的 devDependency）；0.2.0 不引入向量库、嵌入模型、数据库；向量阶段若需引入，必须先修订本条 |
+| NFR-2 | 无网络请求 | 服务端与 GUI 代码中不得出现 `fetch` / `http` / `net` 调用；0.2.0 的检索完全本地。向量阶段若改用远程嵌入，必须先修订本条 |
+| NFR-3 | 包体积 | 解压后 < 50 KB（含 `gui/`） |
 | NFR-4 | 跨平台 | Linux / macOS / Windows 均可加载；路径处理不依赖 `/` 硬编码 |
 | NFR-5 | 注入成本 | 每个会话只在启动时写入一次注入内容，避免每步重复计算；注入体积取决于 `MEMORY.md` 实际大小 |
 | NFR-6 | 写入安全 | 追加不覆盖；整文件重写必须"临时文件 + rename"；不执行删除 |
-| NFR-7 | 兼容性 | OpenCode ≥ 2.3.0（`@opencode/plugin` 2.x）；在 2.5.1 上验证 |
-| NFR-8 | 可测试性 | 路径解析、选项解析、注入文本生成、追加格式均为纯函数或可注入依赖，可单测 |
+| NFR-7 | 兼容性 | 服务端 OpenCode ≥ 2.3.0；GUI 需要 OpenCode Desktop 2.6.x（contract 1.22），桌面端与服务端版本不一致时仅 GUI 不加载 |
+| NFR-8 | 可测试性 | 路径解析、选项解析、注入文本生成、追加格式、分块、检索排序均为纯函数或可注入依赖，可单测 |
 | NFR-9 | 代码质量 | TypeScript strict；无 `any`；无 `console.log` 调试残留（日志走统一封装） |
-| NFR-10 | 启动开销 | `setup()` 内不做全盘扫描、不读 `daily/` 目录 |
+| NFR-10 | 启动开销 | `setup()` 内不做全盘扫描、不读 `daily/` 目录；检索索引只在首次搜索时按需构建 |
+| NFR-11 | 远程 GUI 体积约束 | GUI 包必须满足宿主限制：≤ 512 个文件、单文件 ≤ 2 MiB、合计 ≤ 16 MiB，且只含 `.js/.jsx/.ts/.tsx/.json/.html/.css/.wgsl/.svg` |
+| NFR-12 | 远程 GUI 隔离 | GUI 只能访问其来源 server；禁止依赖客户端本地路径、`process`、原生模块或跨 server 请求 |
+| NFR-13 | GUI 无构建 | GUI 源码由宿主直接加载（TS/TSX），不引入 Vite/Rollup/前端框架依赖；确保 `gui/` 可被 `tsc --noEmit` 独立检查 |
 
 ---
 
@@ -215,11 +250,13 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 
 | 不做 | 原因 |
 |---|---|
-| 向量检索 / 语义搜索 | 记忆总量以千字计，`Grep` 更快更准；避免数百 MB 依赖 |
+| 向量检索直接落地到 0.2.0 | 0.2.0 先完成 GUI 与关键词检索；接口与分块已为向量预留，避免一次改动同时引入嵌入依赖 |
+| GUI 直接读写工作区文件 | 远程模式下 GUI 只能访问来源 server；所有文件访问必须经 RPC |
+| GUI 内的写操作（0.2.0） | 先验证只读面板与检索；写入涉及权限、并发与确认流程，放到后续版本 |
+| TUI 面板 | 与命令行工作方式重复；GUI 已覆盖可视化需求 |
 | 云端同步 / 多机漫游 | 与"不进 Git、纯本地"的定位冲突；需要时用户自己用 Syncthing/私有仓库 |
 | 自动捕获对话内容 | "什么值得记"是策略问题，靠规则引导 + AI 主动调用，比猜测可靠 |
 | 多用户 / 团队共享记忆 | 记忆是个人工作产物，共享会带来权限与污染问题 |
-| GUI / TUI 面板 | 与命令行、文件系统的工作方式重复 |
 | 迁移 devcxl 等插件的历史数据 | 数据结构不同；需要时由用户手工搬运 |
 | 语义压缩 / 自动摘要模型调用 | 需要额外 LLM 调用，成本与不确定性高；由 `/memory-consolidate` 让当前模型完成 |
 | 加密存储 | 明文 md 是核心价值（可读、可 diff、可编辑） |
@@ -242,6 +279,13 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | AC-10 | 卸载插件 | 记忆目录与内容完整保留 |
 | AC-11 | 在无 `MEMORY.md` 的新项目首次使用 | 不报错，注入引导提示，可正常 `/memory-init` |
 | AC-12 | 同一会话触发多次 `context` | 不会重复写入或重复推送注入内容 |
+| AC-13 | Windows Desktop 连接 WSL 服务端 | 首次加载弹出信任确认，能力列表只含 `server-rpc`；确认后面板可用 |
+| AC-14 | 打开"项目记忆"面板 | 展示 `MEMORY.md` 全文、daily 日期列表与条目数；修改 `MEMORY.md` 后刷新可见 |
+| AC-15 | 在面板搜索关键词 | 返回路径、行号与片段，`mode="keyword"`，`degraded=false` |
+| AC-16 | 请求 `mode="semantic"`（0.2.0 未启用） | 降级为关键词结果，`degraded=true`，不报错 |
+| AC-17 | 检查 GUI 权限调用 | 不请求 `workspace-write`；所有文件访问都出现在服务端 RPC 日志中 |
+| AC-18 | 服务端插件加载失败 | GUI 不出现，服务端其他功能与记忆文件不受影响 |
+| AC-19 | 0.2.0 断网运行 | 面板与关键词检索正常工作，无任何网络请求 |
 
 ---
 
@@ -256,6 +300,9 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | C5 | 项目自身的 `AGENTS.md` 等规则文件不被插件修改 |
 | C6 | 插件代码在 OpenCode 服务进程中以完整文件系统权限运行，无沙箱 |
 | C7 | OpenCode 插件 API 仍处于演进中，升级 OpenCode 可能需要同步升级插件 |
+| C8 | GUI 部分从服务端拉取到 Desktop/Web 渲染（2.6.6+），因此必须遵守远程插件的体积、扩展名与隔离限制 |
+| C9 | GUI 插件 API 标记为 experimental（contract 1.22），升级 Desktop 可能要求同步升级 `contract` |
+| C10 | 向量检索的嵌入模型与索引策略尚未决策；在决策前 0.2.0 不引入任何嵌入依赖 |
 
 ---
 
@@ -270,8 +317,11 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | D-5 | 是否提供读取类工具 | 否，复用内置文件工具 |
 | D-6 | `memory_append` 能否写 `MEMORY.md` | 否，只能追加 daily |
 | D-7 | 是否提供 `/memory-consolidate` | 是 |
-| D-8 | 是否引入向量检索 | 否 |
+| D-8 | 是否引入向量检索 | **分阶段引入**：0.2.0 先落地 `SearchProvider` 接口与关键词实现，向量实现后续补 |
 | D-9 | 开源与发布 | GitHub 开源（MIT）+ npm 公开发布 |
+| D-10 | GUI 数据访问方式 | 薄视图 + 服务端 RPC；GUI 不直接读写文件 |
+| D-11 | GUI 技术形态 | 宿主 `ui.*` 声明式节点 + `ctx.CreateSignal()`，不使用 React/Solid，不增加打包步骤 |
+| D-12 | GUI 兼容目标 | OpenCode Desktop 2.6.x / contract 1.22；服务端继续保持 2.3.0+ 兼容 |
 
 ---
 

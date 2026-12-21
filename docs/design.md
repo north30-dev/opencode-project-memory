@@ -2,10 +2,10 @@
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | v1.1 |
-| 日期 | 2026-12-15 |
-| 状态 | 已实现 |
-| 目标版本 | 0.1.0 |
+| 文档版本 | v1.2 |
+| 日期 | 2026-12-21 |
+| 状态 | 0.1.0 已实现；GUI 与检索为规划中 |
+| 目标版本 | 0.2.0（GUI + 关键词检索）；后续版本（向量检索） |
 | 关联文档 | [需求文档](./requirements.md) |
 
 > 本文档描述"怎么实现"。需求编号（FR/NFR/AC）引用自 `requirements.md`。
@@ -20,6 +20,16 @@
 
 ```text
 ┌──────────────────────────────────────────────────────────┐
+│ OpenCode Desktop / Web（Windows、macOS、Linux）           │
+│                                                          │
+│  ┌────────────────────────────────────────────────────┐  │
+│  │ GUI 部分：gui/plugin.toml + gui/init.ts            │  │
+│  │ 面板 / 命令 / 标题栏入口，只通过 RPC 读数据        │  │
+│  └───────────────────────┬────────────────────────────┘  │
+└──────────────────────────│───────────────────────────────┘
+                           │ GET /api/plugin/gui（宿主拉取）
+                           │ Server.RpcAsync → /api/rpc
+┌──────────────────────────▼───────────────────────────────┐
 │ OpenCode server (Bun)                                    │
 │                                                          │
 │  ┌────────────────────────────────────────────────────┐  │
@@ -30,6 +40,7 @@
 │  │   ├─ ctx.session.hook("context")  → 兜底注入       │  │
 │  │   ├─ ctx.tool.transform           → memory_append  │  │
 │  │   ├─ ctx.command.transform        → /memory-*      │  │
+│  │   ├─ ctx.rpc.register             → overview 等    │  │
 │  │   └─ ctx.event.subscribe          → 会话生命周期   │  │
 │  └────────────────────────────────────────────────────┘  │
 └───────────────────────────┬──────────────────────────────┘
@@ -37,7 +48,8 @@
                             ▼
         <项目根>/.opencode/memory/
         ├── MEMORY.md
-        └── daily/YYYY-MM-DD.md
+        ├── daily/YYYY-MM-DD.md
+        └── .index/            # 仅向量阶段创建，派生缓存
 ```
 
 ### 1.2 数据流
@@ -49,6 +61,9 @@
                                                                         │
 AI 决定记录 ──▶ memory_append(daily) ──▶ appendFile(原子追加) ───────────┘
 AI 决定改长期记忆 ──▶ 内置 Edit 工具 ──▶ MEMORY.md ──▶ 新会话读取最新内容
+
+GUI 面板 ──▶ Server.RpcAsync("project-memory", "<method>") ──▶ 服务端解析会话项目根
+        ──▶ 读 MEMORY.md / daily ──▶ 分块 + 检索 ──▶ hits[] ──▶ 面板渲染
 ```
 
 ### 1.3 与 OpenCode 其他机制的关系
@@ -60,6 +75,30 @@ AI 决定改长期记忆 ──▶ 内置 Edit 工具 ──▶ MEMORY.md ──
 | Compaction | 互补。压缩只保当前会话，记忆跨会话；会话级 instruction 在压缩后仍有效 |
 | 内置 Read/Grep/Edit | **复用**。记忆是工作区文件，AI 可直接操作，插件不重复造工具 |
 | 内置 Snapshot/Git | 记忆被 gitignore，不会进入提交与 OpenCode 快照 |
+| Desktop GUI | 互补。面板负责浏览与检索；数据一律经 RPC，不复制记忆、不直接读文件 |
+
+### 1.4 GUI 运行方式
+
+OpenCode Desktop 2.6.6+ 会把 GUI 部分作为插件 bundle 从**服务端**拉取，在客户端渲染；代码不复制到客户端，也不需要客户端工具链。
+
+```text
+WSL 服务端 ~/.config/opencode/opencode.jsonc
+  └─ plugins: ["/abs/path/opencode-project-memory"]
+        │
+        ▼  GET /api/plugin/gui?include=files（仅允许 js/jsx/ts/tsx/json/html/css/wgsl/svg，
+        │   512 文件 / 单文件 2 MiB / 合计 16 MiB；按文件哈希生成 revision）
+Windows Desktop（或 Web）
+  ├─ 按 server + SHA-256 弹一次信任确认，列出 capabilities（本插件只有 server-rpc）
+  ├─ 在窗口内执行 gui/init.ts
+  └─ 数据全部经 Server.RpcAsync("project-memory", ...) 回到 WSL 服务端
+```
+
+硬性约束：
+
+- GUI **只能访问来源 server**，不能读本地路径、不能跨 server；
+- 因此 GUI 不得使用 `Workspace`、`App.*DataFileAsync`、`Process` 等本地能力；
+- 客户端不支持该 contract 时，GUI 不加载，服务端注入/工具/命令仍正常；
+- GUI 源码由宿主直接执行，使用 `ui.*` 节点与 `ctx.CreateSignal()`，**不使用 React/Solid，也没有打包产物**。
 
 ---
 
@@ -77,6 +116,10 @@ AI 决定改长期记忆 ──▶ 内置 Edit 工具 ──▶ MEMORY.md ──
 | D8 | 插件 id = `project.memory` | 关闭语法是 `"-<id>"`；id 与包名解耦，改包名不影响用户配置 | 需要避免与其他插件 id 冲突 |
 | D9 | 发布形态：TS 源码直出，无构建步骤 | OpenCode 用 Bun 直接加载 TS；省掉 `tsc` 产物与 `dist/` 同步问题；包体极小 | 若遇到加载问题需回退到 `dist/` |
 | D10 | 零运行时依赖 | 安全（无第三方代码）、体积小、安装快；与竞品形成明确差异 | 需要自己实现日期格式化、原子写 |
+| D11 | GUI 走 RPC 薄视图 | 路径解析与文件访问只保留在服务端；远程模式下 GUI 本来就只能访问来源 server；写入边界不扩散 | 需要维护 RPC 契约与 schema |
+| D12 | GUI 用宿主 `ui.*` 节点，不用 React | 宿主直接加载 TS/TSX，无需打包；避免把前端框架塞进插件并破坏远程 bundle 限制 | 不能用 React 生态组件 |
+| D13 | 检索接口先行，关键词先落地 | 0.2.0 不引入嵌入依赖，但 `search` 契约、分块、排序字段一次性按向量需求设计 | 需要暂时维护一个 `degraded` 降级路径 |
+| D14 | 索引放 `<记忆根>/.index/` | 随项目隔离、天然被 gitignore、符合 FR-1.5 的写入范围；可随时删除重建 | 会多一个派生目录（文档需说明） |
 
 ---
 
@@ -138,13 +181,27 @@ src/
 ├── options.ts          # 解析/校验 ctx.options
 ├── instructions.ts     # 静态注入文本、MEMORY.md 模板
 ├── log.ts              # 统一日志出口（ctx 没有 log API）
+├── rpc.ts              # RPC 契约（Rpc.define）+ 服务端注册
 ├── memory/
 │   ├── paths.ts        # 会话 → 项目根 → 记忆根/文件路径
 │   ├── store.ts        # ensureDir / readFileSafe / appendDaily / writeAtomic
-│   └── date.ts         # todayLocal / shiftLocalDays / assertDateAllowed
-└── commands/
-    ├── init.ts         # /memory-init
-    └── consolidate.ts  # /memory-consolidate
+│   ├── date.ts         # todayLocal / shiftLocalDays / assertDateAllowed
+│   └── search/
+│       ├── chunk.ts    # MEMORY.md / daily → MemoryChunk[]
+│       ├── types.ts    # SearchProvider / SearchHit / IndexStore
+│       ├── keyword.ts  # KeywordProvider（0.2.0）
+│       └── index.ts    # 选择 provider、降级与排序
+├── commands/
+│   ├── init.ts         # /memory-init
+│   └── consolidate.ts  # /memory-consolidate
+
+gui/                    # 仓库根，宿主直接加载，不参与服务端 bundle
+├── plugin.toml         # id / contract / capabilities / entry
+├── init.ts             # defineWindow：面板、命令、入口
+├── panel.ts            # 三个视图的 ui 树
+├── state.ts            # 纯状态与格式化（可单测）
+├── tsconfig.json       # extends gui-experimental/tsconfig.json
+└── locales/{zh,en}.json
 ```
 
 ### 4.2 `paths.ts`
@@ -303,7 +360,231 @@ export default plugin
 
 ---
 
-## 5. 核心流程
+### 4.6 `rpc.ts`
+
+GUI 与服务端之间唯一的读数据通道。契约用 `Rpc.define` 声明，包导出 `./rpc`，GUI 不需要知道任何文件路径。
+
+```ts
+import { Rpc } from "@opencode/plugin/rpc"
+
+export const MemoryRpc = Rpc.define({
+  id: "project-memory",
+  methods: {
+    overview: {
+      input: { type: "object", properties: { sessionID: { type: "string" } }, required: ["sessionID"] },
+      output: {
+        type: "object",
+        properties: {
+          projectRoot: { type: "string" },
+          memory: { type: "string" },
+          memoryChars: { type: "number" },
+          daily: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { date: { type: "string" }, entries: { type: "number" }, modified: { type: "number" } },
+              required: ["date", "entries"],
+            },
+          },
+        },
+        required: ["projectRoot", "memory", "memoryChars", "daily"],
+      },
+    },
+    readDaily: {
+      input: { type: "object", properties: { sessionID: { type: "string" }, date: { type: "string" } }, required: ["sessionID", "date"] },
+      output: { type: "object", properties: { date: { type: "string" }, content: { type: "string" } }, required: ["date", "content"] },
+      errors: { invalid_date: { type: "object", properties: { date: { type: "string" } }, required: ["date"] } },
+    },
+    search: {
+      input: {
+        type: "object",
+        properties: {
+          sessionID: { type: "string" },
+          query: { type: "string" },
+          mode: { type: "string", enum: ["keyword", "semantic", "hybrid"] },
+          scope: { type: "string", enum: ["all", "memory", "daily"] },
+          limit: { type: "number" },
+        },
+        required: ["sessionID", "query"],
+      },
+      output: {
+        type: "object",
+        properties: {
+          mode: { type: "string", enum: ["keyword", "semantic", "hybrid"] },
+          degraded: { type: "boolean" },
+          hits: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                path: { type: "string" },
+                chunkID: { type: "string" },
+                source: { type: "string", enum: ["keyword", "semantic", "hybrid"] },
+                score: { type: "number" },
+                lines: { type: "array", items: { type: "number" } },
+                snippet: { type: "string" },
+                heading: { type: "string" },
+                date: { type: "string" },
+              },
+              required: ["path", "chunkID", "source", "score", "lines", "snippet"],
+            },
+          },
+        },
+        required: ["mode", "degraded", "hits"],
+      },
+    },
+  },
+  events: { updated: { schema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } } },
+})
+```
+
+注册（`src/index.ts` 的 `setup` 内）：
+
+```ts
+const registration = await ctx.rpc.register(MemoryRpc, {
+  overview: (input) => buildOverview(ctx, input.sessionID),
+  readDaily: async (input, rpc) => {
+    const paths = await resolveMemoryPaths(ctx, input.sessionID)
+    assertDateAllowed(input.date)
+    return { date: input.date, content: (await readFileSafe(paths.dailyFile(input.date))) ?? "" }
+  },
+  search: (input) => searchMemory(ctx, input),
+})
+```
+
+要点：
+
+- 所有方法**只用 `sessionID` 定位项目根**，不接受 path 参数（FR-10.8）；
+- `search` 的 `mode`/`degraded`/`score`/`chunkID` 从第一版就存在，向量阶段只换 provider；
+- `registration.events.emit("updated", ...)` 可在后续写操作后通知 GUI 刷新；
+- RPC id 与插件 id 解耦：插件 id 是 `project.memory`，RPC id 是 `project-memory`（GUI `plugin.toml` 的 id 同名）。
+
+### 4.7 `memory/search/`
+
+```ts
+export interface MemoryChunk {
+  readonly id: string        // 稳定哈希：path + 标题/时间锚点
+  readonly path: string
+  readonly text: string
+  readonly lines: readonly [number, number]
+  readonly heading?: string
+  readonly date?: string
+}
+
+export interface SearchHit {
+  readonly path: string
+  readonly chunkID: string
+  readonly source: "keyword" | "semantic" | "hybrid"
+  readonly score: number
+  readonly lines: readonly [number, number]
+  readonly snippet: string
+  readonly heading?: string
+  readonly date?: string
+}
+
+export interface SearchProvider {
+  readonly id: "keyword" | "semantic" | "hybrid"
+  search(chunks: readonly MemoryChunk[], query: string, limit: number): Promise<SearchHit[]>
+}
+```
+
+分块规则（0.2.0 固定，后续向量阶段复用）：
+
+| 来源 | 分块 | 保留字段 |
+|---|---|---|
+| `MEMORY.md` | 每个 `## ` 段落一块（含标题行） | `heading`、行号范围 |
+| `daily/*.md` | 每条 `- HH:MM — ` 一块 | `date`、行号范围 |
+
+关键词实现：
+
+1. 查询按空白切词并小写化；
+2. 标题命中权重 3，正文命中权重 1；多个词全部命中再加权；
+3. 同分时 recent daily 优先（`date` 倒序）；
+4. `snippet` 取命中行前后各一行，去掉日期标题。
+
+选择与降级：
+
+```ts
+export async function searchMemory(ctx, input): Promise<SearchOutput> {
+  const requested = input.mode ?? "keyword"
+  const useKeyword = requested === "keyword"
+  const hits = useKeyword
+    ? await keywordProvider.search(await loadChunks(ctx, input.sessionID, input.scope), input.query, input.limit ?? 20)
+    : []
+  return { mode: "keyword", degraded: !useKeyword, hits }
+}
+```
+
+向量阶段（预留，不在 0.2.0 实现）：
+
+- 新增 `EmbeddingProvider`（本地 ONNX 或外部 API，届时决策）与 `VectorProvider`；
+- 索引存 `<记忆根>/.index/`：`schemaVersion`、`embeddingModel`、`chunkStrategyVersion`、每文件 `hash`；
+- `HybridProvider` 用 RRF 融合关键词与向量分数；
+- `keyword` 始终可用，索引缺失/损坏/模型不匹配时自动降级并置 `degraded: true`。
+
+### 4.8 `gui/`
+
+`plugin.toml`：
+
+```toml
+id = "project-memory"
+name = "Project Memory"
+version = "0.2.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Browse and search this project's memory"
+capabilities = ["server-rpc"]
+```
+
+`init.ts` 骨架：
+
+```ts
+import plugin from "@opencode/plugin"
+import ui from "@opencode/ui"
+
+export default plugin.defineWindow((ctx) => {
+  const Server = ctx.GetService("Server")
+  const I18n = ctx.GetService("I18n")
+  const Layout = ctx.GetService("Layout")
+  const changed = ctx.CreateSignal()
+  let state = { tag: "idle", overview: undefined, results: [] }
+
+  ctx.AddCommand({
+    id: "open",
+    title: I18n.T("open"),
+    run: () => Layout.OpenPanel("main"),
+  })
+
+  ctx.AddPanel({
+    id: "main",
+    title: I18n.T("title"),
+    render: (view, props) =>
+      view.Memo("memory", `${props.sessionId}:${changed.Version()}`, () =>
+        ui.col({ w: "full", pad: 16, gap: 12 }, [
+          ui.tabs({ value: tab, items: [...], onChange: view.Handler(...) }),
+          renderBody(state, view, () => load(props.sessionId)),
+        ]),
+      ),
+  })
+
+  async function load(sessionID: string) {
+    const res = await Server.RpcAsync("project-memory", "overview", { sessionID })
+    if (res.ok) state = { tag: "ready", overview: res.json, results: state.results }
+    changed.Fire()
+  }
+})
+```
+
+约束：
+
+- 渲染回调必须同步：先读缓存，再去 `task.spawn` 异步拉取，完成后 `changed.Fire()`；
+- 所有数据来自 `Server.RpcAsync`；不碰 `Workspace` / `App` 文件 API；
+- 三个视图：长期记忆 `ui.markdown`、每日日志列表 + `ui.markdown`、搜索结果列表（路径 + 行号 + 片段）；
+- 不引入 React/Solid/JSX 运行时；需要 JSX 时宿主用 `__rune_jsx` 直接编译 TSX，但 0.2.0 用 `ui.*` 函数即可；
+- i18n：`locales/zh.json`、`locales/en.json`，`I18n.T` 读取。
+
+---
+
 
 ### 5.1 会话启动注入与 context 兜底
 
@@ -376,6 +657,31 @@ ctx.event.subscribe({ types: ["session.created", "session.deleted"] })
 cleanup() → abort 订阅并清空所有缓存
 ```
 
+### 5.5 GUI 面板与检索
+
+```text
+打开面板/命令
+  ├─ Layout.OpenPanel("main")
+  ├─ 首次渲染：state = idle，task.spawn(load(sessionId))
+  ├─ RPC overview → 渲染 MEMORY.md + daily 列表
+  └─ 用户搜索 → RPC search({ sessionID, query, mode, scope })
+        ├─ keyword → chunk + 打分 → hits[]
+        └─ semantic/hybrid（未启用）→ 降级 keyword，degraded=true
+
+刷新
+  ├─ 面板 onFocus / 切换会话 → 重新拉 overview
+  ├─ 后续写操作 → RPC events.updated → changed.Fire()
+  └─ MEMORY.md 被外部 Edit → 下次 onFocus 或手动刷新可见
+```
+
+性能：
+
+| 操作 | 成本 |
+|---|---|
+| 打开面板 | 1 次 `overview`：读 `MEMORY.md` + 列 daily 目录（只读文件名与 stat，不读全文） |
+| 搜索 | 读相关文件 + 分块 + 关键词打分；记忆总量千字级，毫秒级 |
+| 缓存 | GUI 内只缓存上一次结果；服务端不缓存 chunk（0.2.0），避免失效问题 |
+
 ---
 
 ## 6. 配置
@@ -403,11 +709,13 @@ cleanup() → abort 订阅并清空所有缓存
 
 注入不提供预算/模式开关：会话启动时始终注入 `MEMORY.md` 全文；需要关闭插件时使用 `"-project.memory"`。
 
+GUI 与检索在 0.2.0 不新增配置项。后续向量阶段再增加（例如 `search.mode`、`search.embedding`），届时按 FR-6.2 的规则回落到默认值。
+
 ### 6.3 环境变量（可选，P2）
 
 | 变量 | 作用 |
 |---|---|
-| `OPENCODE_PROJECT_MEMORY_DEBUG=1` | 输出 debug 日志（注入会话/字符数、路径解析结果） |
+| `OPENCODE_PROJECT_MEMORY_DEBUG=1` | 输出 debug 日志（注入会话/字符数、路径解析结果、RPC 方法耗时） |
 
 ---
 
@@ -425,6 +733,11 @@ cleanup() → abort 订阅并清空所有缓存
 | 时区 | 使用服务进程本地时区；不提供配置（P2 可加 `timezone`） |
 | 超大 `MEMORY.md`（超过 instruction entry 256KB 上限） | 不截断；写入 instruction 失败时记录 error 日志，会话仍可继续（context 兜底仍推文本） |
 | 插件版本与 OpenCode 不兼容 | `setup()` 抛错，错误信息含当前版本与最低要求 |
+| GUI contract 与 Desktop 不匹配 | GUI 不加载；服务端日志说明 contract 要求，注入/工具/命令不受影响 |
+| GUI 从远程 server 加载失败（体积/扩展名/符号链接） | 宿主显示错误；打包检查在 CI 中提前拦截（文件数、大小、扩展名） |
+| RPC 收到未知/非法参数 | 返回结构化错误（`invalid_date` 等），不抛原始异常，不写文件 |
+| 搜索时 daily 目录不存在 | 返回空 hits，`degraded=false`，不报错 |
+| 请求 `semantic`/`hybrid` 但索引未启用 | 降级关键词，`degraded=true`，附 `mode="keyword"` |
 
 ---
 
@@ -438,6 +751,9 @@ cleanup() → abort 订阅并清空所有缓存
 | 命令执行 | 不 spawn 任何子进程 |
 | 删除 | 插件不删除任何文件；`/memory-init` 不覆盖已有文件 |
 | 权限 | 依赖 OpenCode 自身的文件权限体系；插件不做提权 |
+| GUI 权限 | 只申请 `server-rpc`；不申请 `workspace-write`/`network`/`process`/`terminal`，GUI 无法直接落盘 |
+| 远程 GUI 信任 | 宿主按 server + 文件 SHA-256 做一次性确认；插件内容变化会重新确认 |
+| RPC 入参 | 只接受 `sessionID`、日期、查询词等受控参数；拒绝客户端传入路径，避免路径穿越 |
 | 供应链 | 零运行时依赖 + npm provenance（见 10.4） |
 
 ---
@@ -498,19 +814,25 @@ opencode-project-memory/
 └── test/                    # 见 11
 ```
 
+0.2.0 新增 `gui/`（见 4.1 与 4.8），`src/` 增加 `rpc.ts` 与 `memory/search/`。
+
 ### 10.2 `package.json`
 
 ```jsonc
 {
   "name": "@north30-dev/opencode-project-memory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Project-scoped markdown memory for OpenCode: MEMORY.md injected, daily logs on demand",
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./rpc": "./src/rpc.ts",
+    "./gui-experimental": "./gui/plugin.toml"
+  },
   "types": "./src/index.ts",
-  "files": ["src", "README.md", "LICENSE", "CHANGELOG.md"],
+  "files": ["src", "gui", "README.md", "LICENSE", "CHANGELOG.md", "SECURITY.md"],
   "devDependencies": {
-    "@opencode/plugin": "^2.5.0",
+    "@opencode/plugin": "^2.6.6",
     "typescript": "^5.9.0",
     "@types/bun": "^1.3.0",
     "prettier": "^3.10.0"
@@ -527,10 +849,13 @@ opencode-project-memory/
 
 说明：
 
-- `exports` 直指 TS 源码（D9）；若加载异常，改为 `dist/index.js` 并加 `build` 脚本；
-- 运行时零依赖：`@opencode/plugin` 只作为 `devDependencies`，入口用 `import type` + `satisfies Plugin.Plugin`；保留 caret range，不用 `latest`（避免装到破坏性版本）；
+- `exports` 直指 TS 源码（D9）；`./rpc` 给 GUI/其他客户端共享契约，`./gui-experimental` 必须指向 `plugin.toml`；
+- GUI 只从 `gui/` 读取，不需要构建产物；`files` 必须包含 `gui`，且 ≤ 512 文件 / 单文件 2 MiB / 合计 16 MiB（NFR-11）；
+- 运行时零依赖：`@opencode/plugin` 只作为 `devDependencies`，服务端入口用 `import type` + `satisfies Plugin.Plugin`；
+  `src/rpc.ts` 的 `Rpc.define` 仅在服务端运行时使用，由 OpenCode 宿主提供 `@opencode/plugin/rpc`，**不需要**加入 `dependencies`；
+- 开发/测试需要 2.6.6+ 的 `@opencode/plugin`，因为 `gui-experimental` 类型和 `plugin.schema.json` 只在 2.6.x 提供；
 - `files` 白名单保证不发布 `test/`、`docs/`、`.github/`；
-- 版本守卫：`setup()` 内比较 `ctx.app.version` 与最低支持版本。
+- 版本守卫：`setup()` 内比较 `ctx.app.version` 与最低支持版本；GUI 的 contract 版本由宿主判断。
 
 ### 10.3 命名与版本
 
@@ -571,9 +896,13 @@ jobs:
         with: { bun-version: latest }
       - run: bun test
       - run: npx tsc --noEmit
+      - run: npx tsc --noEmit -p gui/tsconfig.json
       - run: npx prettier --check .
-      - run: "! grep -rn 'fetch(' src/ || (echo 'network call found'; exit 1)"
+      - run: "! grep -rn 'fetch(' src/ gui/ || (echo 'network call found'; exit 1)"
+      - run: node scripts/check-gui-bundle.mjs
 ```
+
+`scripts/check-gui-bundle.mjs`（本地可执行，CI 必跑）校验远程 GUI bundle 限制：文件数 ≤ 512、单文件 ≤ 2 MiB、合计 ≤ 16 MiB、扩展名在宿主白名单内、无指向目录外的符号链接、`plugin.toml` 通过 `plugin.schema.json` 校验。
 
 > 依赖用 `npm ci`（仓库当前只有 `package-lock.json`），测试用 Bun；若以后切换到 `bun.lock`，把安装步骤换成 `bun install --frozen-lockfile`，并把 `npx` 换成 `bunx`。
 
@@ -622,18 +951,21 @@ jobs:
 4. 注入策略与成本表（差异化卖点）
 5. 工具与命令
 6. options 全表
-7. 兼容性矩阵（OpenCode 版本 × OS）
-8. 安全声明（全局插件、完整文件权限、零网络）
-9. FAQ：worktree 共享、能否与 devcxl 共存、如何备份
-10. License / Contributing
+7. 桌面端面板与搜索（2.6.6+；WSL/远程部署说明）
+8. 兼容性矩阵（OpenCode / Desktop 版本 × OS）
+9. 安全声明（全局插件、完整文件权限、零网络、远程 GUI 只申请 `server-rpc`）
+10. FAQ：worktree 共享、能否与 devcxl 共存、如何备份
+11. License / Contributing
 
 ### 10.7 发布前检查清单
 
-- [ ] `npm pack --dry-run` 内容干净
+- [ ] `npm pack --dry-run` 内容干净（含 `gui/`）
+- [ ] `scripts/check-gui-bundle.mjs` 通过
 - [ ] LICENSE 含年份与作者
 - [ ] README 中所有命令实测通过
-- [ ] 三平台 CI 绿
+- [ ] 三平台 CI 绿（含 `gui/tsconfig.json` 类型检查）
 - [ ] 在**全新目录**安装实测（避免缓存误导）
+- [ ] 在 Windows Desktop 连接 WSL 服务端实测：信任确认只列 `server-rpc`，面板、命令、搜索正常
 - [ ] 卸载后记忆数据完整
 - [ ] `git tag` 与 `package.json` 版本一致
 - [ ] provenance 徽章可见
@@ -651,6 +983,10 @@ jobs:
 | `parseOptions` | 默认值、合法值、非法类型回落 |
 | `assertDateAllowed` | 合法、未来日期、格式错误、闰日 |
 | `resolveProjectRoot` | Git 目录、`.git` 文件（worktree）、无 Git、嵌套目录 |
+| `chunkMemory` / `chunkDaily` | 按 `##` 分段、按条目分段、空文件、标题边界、行号正确 |
+| `keywordSearch` | 标题加权、多词、大小写、日期倒序同分、snippet、limit |
+| `searchMemory` | keyword 正常；semantic/hybrid 在 0.2.0 降级并置 `degraded` |
+| `gui/state` 纯函数 | overview/search 响应 → 视图状态、错误态、空态 |
 
 ### 11.2 集成测试（假 ctx）
 
@@ -663,11 +999,19 @@ jobs:
 - 会话已有 injection entry 时不重复写入；
 - `MEMORY.md` 不存在时注入引导文本；
 - `memory_append` 创建目录与文件、格式正确；
-- `target="memory"` 被拒绝。
+- `target="memory"` 被拒绝；
+- 假 `ctx.rpc.register` 捕获 RPC 实现，直接调用 `overview` / `readDaily` / `search`：路径解析、缺文件、非法日期、降级、limit 生效。
 
-### 11.3 端到端（手动，验收用）
+### 11.3 GUI 检查
 
-按 `requirements.md` 的 AC-1 ~ AC-12 逐条执行，记录到 `docs/manual-test.md`（P2）。
+- `npx tsc --noEmit -p gui/tsconfig.json`（contract 1.22 类型）；
+- `scripts/check-gui-bundle.mjs` 校验远程 bundle 限制；
+- `gui/state.ts`、`gui/panel.ts` 中与宿主无关的纯函数进入 `bun test`；
+- 宿主内手动验收 AC-13 ~ AC-19。
+
+### 11.4 端到端（手动，验收用）
+
+按 `requirements.md` 的 AC-1 ~ AC-19 逐条执行，记录到 `docs/manual-test.md`（P2）。
 
 ---
 
@@ -680,6 +1024,10 @@ jobs:
 | M2 | `/memory-init`、`/memory-consolidate`、注入去重 | AC-2/5/6/8/9 通过 |
 | M3 | 单测 + 集成测试 + CI 三平台 | CI 绿 |
 | M4 | README、CHANGELOG、0.1.0 发布、GitHub Release | 全新目录安装实测通过 |
+| M5 | 升级 `@opencode/plugin` 2.6.6；`rpc.ts` 契约 + `overview`/`readDaily` + 搜索抽象 + 分块 + `KeywordProvider` | RPC 集成测试通过；`tsc` 与现有测试全绿（AC-15/16） |
+| M6 | `gui/plugin.toml` + `gui/init.ts` 只读面板（长期记忆/日志/搜索）+ 入口命令 + locale + GUI 类型检查与 bundle 检查 | Windows Desktop 连 WSL 服务端可打开面板并搜索（AC-13/14/17/18） |
+| M7 | README/CHANGELOG 更新、0.2.0 发布、Windows Desktop 实测断网可用 | AC-19 通过；`git tag`/发布流程完成 |
+| M8（后续） | 向量检索：`EmbeddingProvider`/`IndexStore`/`VectorProvider`/`HybridProvider`、索引构建、GUI 搜索模式开关 | 需先修订 NFR-1/2/3 并选定嵌入方案 |
 
 ---
 
@@ -696,6 +1044,11 @@ jobs:
 | R7 | Windows 路径/编码问题 | 加载失败 | CI 三平台 + 统一 `node:path` |
 | R8 | npm 包名被占 | 无法发布 | 提前 `npm view` 校验；备选 scope 包名 |
 | R9 | TS 源码直出在某些版本无法加载 | 插件不可用 | 备选 `tsc` 构建产物方案（D9 回退） |
+| R10 | GUI contract 1.22 实验性变更（Desktop 升级后不兼容） | 面板不加载 | 宿主不兼容时仅 GUI 失效；`gui/tsconfig.json` 紧跟 2.6.x 类型；发布说明标注目标 contract |
+| R11 | 远程 GUI 隔离导致本地能力不可用/被拒 | 功能异常 | 设计上只走 `server-rpc`、不碰 `Workspace`/`App`；CI grep 校验 `gui/` 内不出现这些 API |
+| R12 | 远程 GUI bundle 超过宿主限制 | 加载失败 | 脚本 + CI 校验文件数/单文件/总量/扩展名；不引入构建产物 |
+| R13 | 向量阶段引入依赖后破坏零依赖/无网络承诺 | 安装体积与隐私回退 | `SearchProvider` 隔离，关键词路径始终可用；决策前不改 NFR-1/2/3，并在同一次改动中更新需求文档 |
+| R14 | GUI 缓存与服务端文件不一致 | 展示过期记忆 | 面板 `onFocus` 重新拉取；后续写操作通过 RPC event 失效 |
 
 ---
 
@@ -713,6 +1066,14 @@ jobs:
 | `ctx.command.transform(editor => ...)` | 注册 `/memory-init`、`/memory-consolidate` |
 | `ctx.event.subscribe({ types, signal })` | `session.created` 注入、`session.deleted` 清理缓存与标记 |
 | `ctx.session.prompt({ sessionID, text, delivery })` | 命令向会话注入指令 |
+| `Rpc.define` / `ctx.rpc.register`（`@opencode/plugin/rpc`） | 声明并注册 `project-memory` RPC（`overview` / `readDaily` / `search`） |
+| `registration.events.emit` | 后续写操作完成后通知 GUI 刷新 |
+| `plugin.defineWindow`（`@opencode/plugin`） | GUI window half 入口 |
+| `ctx.AddPanel` / `ctx.AddCommand` / `ctx.AddTitlebarItem` | GUI 面板、命令、入口按钮 |
+| `ctx.GetService("Server").RpcAsync` | GUI 调用服务端 RPC（需要 `server-rpc`） |
+| `ctx.CreateSignal()` / `view.Memo` / `view.Handler` | GUI 响应式刷新与事件回调 |
+| `@opencode/ui` 的 `ui.*` 节点 | GUI 视图（无 React/Solid） |
+| `I18n.T` | GUI 文案国际化 |
 
 ---
 
@@ -728,6 +1089,11 @@ jobs:
 | V6 | 本地目录插件在全局 `plugins/` 下的发现与重载行为（2.5.1 已验证：配置绝对目录 + watcher 重载） | `touch index.ts` 观察日志 | 改用配置里的 `file://` 绝对路径 |
 | V7 | TS 源码直出在目标版本是否可加载（2.5.1 已验证） | 全新目录安装测试 | 加 `tsc` 构建，`exports` 指向 `dist` |
 | V8 | `ctx.session.instructions.entry` 的 `put/list` 语义与 256KB 上限（@opencode/plugin 2.5.1 类型与 schema 已核对） | 实际会话创建后检查注入是否进入上下文 | 回退到仅在 `session.created` 时 `event.system.push` 一次并记录已注入标记 |
+| V9 | 2.6.6 中 `Rpc.define` 的 schema 与 `ctx.rpc.register` 实际返回形状 | 假 ctx 单测 + 真实 server RPC 调用 | 调整字段名；必要时改用 `Server.RequestAsync` + HTTP 路由 |
+| V10 | GUI `./gui-experimental → plugin.toml` 在 WSL 服务端 + Windows Desktop 下的发现、审批与 Reload 行为 | 用最小面板走一遍加载链路 | 放 `~/.config/opencode/plugins/` 或改用已发布包 |
+| V11 | Desktop 端 `RpcAsync` 对远程 server 插件的作用域/能力校验 | 面板调用一次 `overview`，检查是否需要 `server-write` | 仅申请 `server-rpc`；不满足时评估是否回退到客户端 HTTP |
+| V12 | `gui/` 目录被 `gui-experimental/tsconfig.json` 与根 `tsc --noEmit` 同时检查的配置 | 两种 `tsc` 都跑一次 | 根 tsconfig 排除 `gui/`，只保留专用 tsconfig |
+| V13 | GUI `ui.*` 节点对 Markdown / 列表 / 搜索输入框的实际支持范围 | 面板原型渲染 `MEMORY.md` 与结果列表 | 简化节点（纯文本 + 框），后续再加丰富渲染 |
 
 ---
 
