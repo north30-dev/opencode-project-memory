@@ -393,7 +393,7 @@ export const MemoryRpc = Rpc.define({
       errors: { invalid_input: errorSchema("field"), unavailable: errorSchema("reason") },
     },
     readDaily: {
-      input: { type: "object", properties: { sessionID: { type: "string", minLength: 1 }, date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }, required: ["sessionID", "date"], additionalProperties: false },
+      input: { type: "object", properties: { sessionID: { type: "string", minLength: 1 }, date: { type: "string" } }, required: ["sessionID", "date"], additionalProperties: false },
       output: { type: "object", properties: { date: { type: "string" }, content: { type: "string" } }, required: ["date", "content"] },
       errors: {
         invalid_date: errorSchema("date"),
@@ -473,7 +473,7 @@ export async function registerMemoryRpc(
 要点：
 
 - 所有方法**只用 `sessionID` 定位项目根**，不接受 path 参数（FR-10.8）；
-- JSON Schema 在类型层只推导出 `unknown`，handler 内需自行做运行时参数校验（`invalid_input`）；
+- JSON Schema 在类型层只推导出 `unknown`，handler 内需自行做运行时参数校验（`invalid_input`）；宿主的 RPC schema 校验默认禁用 `pattern` 关键字（带 `pattern` 的方法会直接 400），所以 schema 里不要写 `pattern`，日期格式等规则放 handler 校验；
 - 业务错误统一用声明的 `errors` 返回：`invalid_date`、`invalid_input`、`unavailable`（路径解析失败、文件 IO 失败）；不把异常原文抛给 GUI；
 - 实测发现：服务端 RPC 成功响应的 HTTP body 会把 handler 返回值包在 `{ output: ... }` 中（GUI `Server.RpcAsync` 的 `json` 即该 body），GUI 侧必须经 `rpcOutput()` 解包，兼容 `{ output }`、`{ data: { output } }` 与未包装；
 - `search` 的 `mode`/`degraded`/`score`/`chunkID` 从第一版就存在，向量阶段只换 provider；

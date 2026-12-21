@@ -126,6 +126,8 @@ describe("registerMemoryRpc", () => {
       expect(definition.id).toBe("project-memory")
       expect(Object.keys(definition.methods).sort()).toEqual(["overview", "readDaily", "search"])
       expect(Object.keys(definition.events)).toEqual(["updated"])
+      // 宿主 RPC 校验禁用 JSON Schema pattern（会直接 400），日期规则在 handler 内校验。
+      expect(JSON.stringify(definition)).not.toContain('"pattern"')
       expect(Object.keys(harness.handlers()).sort()).toEqual(["overview", "readDaily", "search"])
 
       await registration.dispose()

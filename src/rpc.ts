@@ -77,7 +77,9 @@ export const MemoryRpc = Rpc.define({
         type: "object",
         properties: {
           sessionID: { type: "string", minLength: 1 },
-          date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+          // 不用 pattern：宿主 RPC schema 校验默认禁用 pattern（会直接 400）；
+          // 日期格式由 handler 里的 assertDateAllowed 校验并返回 invalid_date。
+          date: { type: "string" },
         },
         required: ["sessionID", "date"],
         additionalProperties: false,

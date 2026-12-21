@@ -159,20 +159,34 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   // Left sidebar entry: slot props only carry server/directory, so it opens the
-  // panel for the routed session via Layout.OpenPanel.
+  // panel for the routed session via Layout.OpenPanel. Styled as a native
+  // sidebar nav row (icon + label, left aligned, quiet hover fill).
   ctx.AddSlot({
     id: "sidebar",
     at: "sidebar.section",
     order: 10,
     render: (view) =>
-      ui.col({ w: "full", pad: 8 }, [
-        ui.button({
-          text: I18n.T("open"),
-          icon: "brain",
-          variant: "ghost",
-          w: "full",
-          onPress: view.Handler(() => Layout.OpenPanel("main")),
-        }),
+      ui.box({ w: "full", px: 8, py: 2 }, [
+        ui.row(
+          {
+            w: "full",
+            h: 32,
+            px: 8,
+            gap: 10,
+            align: "center",
+            radius: 6,
+            role: "button",
+            focusable: true,
+            cursor: "pointer",
+            hover: "surface-hover",
+            press: "surface-press",
+            onPress: view.Handler(() => Layout.OpenPanel("main")),
+          },
+          [
+            ui.icon("brain", { size: 16, color: "icon-weak" }),
+            ui.text(I18n.T("open"), { size: 13, color: "text-base" }),
+          ],
+        ),
       ]),
   })
 
