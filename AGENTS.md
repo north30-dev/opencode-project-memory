@@ -12,7 +12,7 @@
 
 **当前状态：0.1.0 功能与发布准备已完成，CI 已通过，零运行时依赖，尚未打 tag / 发布。** `src/`、`test/`、`.github/workflows/ci.yml`、`SECURITY.md`、`publish.yml` 均已就绪；开发环境运行时与桌面端均为 OpenCode 2.6.6。发布名不能用无 scope 的 `opencode-project-memory`（已被一个 V1 包占用，且该包在 OpenCode 2.x 下不可用）。
 
-**0.2.0 开发在 `feature/0.2.0-gui-search` 分支进行（整个 GUI 阶段都在该分支，完成后统一合入并发布）。** M5 已完成：`@opencode/plugin` 已升到 2.6.6，新增 `src/rpc.ts`（`overview`/`readDaily`/`search`，RPC id `project-memory`，已导出 `./rpc`）与 `src/memory/search/`（分块、`KeywordProvider`、降级）；下一步 M6（`gui/` 只读面板 + `scripts/check-gui-bundle.mjs` + GUI tsconfig/CI）。
+**0.2.0 开发在 `feature/0.2.0-gui-search` 分支进行（整个 GUI 阶段都在该分支，完成后统一合入并发布）。** M5 已完成：`@opencode/plugin` 已升到 2.6.6，新增 `src/rpc.ts`（`overview`/`readDaily`/`search`，RPC id `project-memory`，已导出 `./rpc`）与 `src/memory/search/`（分块、`KeywordProvider`、降级）。M6 已完成：`gui/` 只读面板（`plugin.toml`/`init.ts`/`panel.ts`/`state.ts`/`types.d.ts`/locales，侧边栏槽位 + 命令 + 标题栏入口；全部数据走 `Server.RpcAsync`），`gui/tsconfig.json` 类型检查通过，`scripts/check-gui-bundle.mjs` 与 CI 检查已接入。下一步 M7：更新 README/CHANGELOG、版本与发布流程、Windows Desktop 连 WSL 实测 AC-13~19。
 
 ## 开发计划
 
@@ -25,9 +25,10 @@
 
 - GUI 由 Windows Desktop 2.6.x 从 WSL 服务端按 `/api/plugin/gui?include=files` 拉取，不在 Windows 侧复制或构建；
 - GUI 只申请 `server-rpc`，**只能走 `Server.RpcAsync`**，禁止 `Workspace`/`App` 文件 API；
-- GUI 使用宿主 `@opencode/ui` 的 `ui.*` 节点 + `ctx.CreateSignal()`，**不使用 React/Solid**，无打包产物；
+- GUI 使用宿主 `@opencode/ui` 的 `ui.*` 节点 + `ctx.CreateSignal()`，**不使用 React/Solid**，无打包产物；宿主模块是 CommonJS（`require("@opencode/plugin")` / `require("@opencode/ui")` + `module.exports = plugin.defineWindow(...)`）。
+- 入口位置：右侧会话面板用 `ctx.AddPanel`，命令用 `ctx.AddCommand`（插件内 id 为 `open`，完整 id `project-memory.open`），左侧边栏用 `ctx.AddSlot({ at: "sidebar.section" })`（props 只有 `server`/`directory`，无 `sessionId`），标题栏 pill 可选 `ctx.AddTitlebarItem`（不是左侧栏）；会话行菜单可另用 `ctx.AddMenuItem({ menu: "session.row" })`。
 - 远程 bundle 上限：512 文件、单文件 2 MiB、合计 16 MiB，仅限宿主白名单扩展名；
-- GUI 目标 contract 1.22，开发前把 `@opencode/plugin` devDependency 升到 `^2.6.6`（当前 node_modules 仍是 2.5.1，还没有 `gui-experimental` 类型）；
+- GUI 目标 contract 1.22，`@opencode/plugin` devDependency 已升到 `^2.6.6`（`gui-experimental` 类型已就绪）；
 - 0.2.0 仍保持零运行时依赖、无网络；向量检索的嵌入方案、索引细节和 NFR-1/2/3 变更留到向量阶段开工前再决策并同步文档。
 
 ## 事实来源
@@ -61,7 +62,7 @@ npx prettier --check .     # 格式检查；docs/ 在 .prettierignore 中
 - `ctx` 没有 `log`；统一走 `src/log.ts`，`OPENCODE_PROJECT_MEMORY_DEBUG=1` 打开 debug。
 - `Plugin.define(p)` 只是 `return p`；入口用 `import type` + `satisfies Plugin.Plugin`，不要把 `@opencode/plugin` 改成值导入（会把它和 221 个传递依赖变成用户的安装成本）。
 - 已在 OpenCode 2.5.1 首次实测，当前运行时 2.6.6 已加载运行：本地目录插件加载、TS 源码直出、源文件改动触发插件重载；`context` 注入、`memory` 命名空间工具、`/memory-init` 与 `/memory-consolidate` 均可用（design.md 附录 B 的 V6/V7）。
-- GUI 开发需要 @opencode/plugin 2.6.x 的类型与 `gui-experimental` schema；当前 node_modules 仍是 2.5.1，动 GUI 前先升级 devDependency。
+- GUI 开发依赖 @opencode/plugin 2.6.x 的类型与 `gui-experimental` schema；当前 devDependency 已是 `^2.6.6`、node_modules 已升级，`gui/` 需用自己的 tsconfig 继承 `@opencode/plugin/gui-experimental/tsconfig.json`（根 tsconfig 只含 `src`/`test`）。
 
 ## 硬性约束（容易踩错）
 

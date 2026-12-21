@@ -36,12 +36,25 @@ jobs:
 
       - run: npx tsc --noEmit
 
+      - run: npx tsc --noEmit -p gui/tsconfig.json
+
       - run: npx prettier --check .
 
-      - name: Check for network calls in src
+      - name: Check for network calls in src and gui
         shell: bash
         run: |
-          if grep -rn "fetch(" src/; then
+          if grep -rn "fetch(" src/ gui/; then
             echo "network call found"
             exit 1
           fi
+
+      - name: Check GUI does not use local filesystem APIs
+        shell: bash
+        run: |
+          if grep -rnE 'GetService\("Workspace"\)|DataFileAsync|GetService\("Process"\)' gui/; then
+            echo "local capability found in gui/"
+            exit 1
+          fi
+
+      - name: Check GUI bundle limits and manifest
+        run: node scripts/check-gui-bundle.mjs

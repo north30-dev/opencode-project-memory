@@ -24,7 +24,7 @@
 │                                                          │
 │  ┌────────────────────────────────────────────────────┐  │
 │  │ GUI 部分：gui/plugin.toml + gui/init.ts            │  │
-│  │ 面板 / 命令 / 标题栏入口，只通过 RPC 读数据        │  │
+│  │ 面板 / 命令 / 标题栏与侧边栏入口，只通过 RPC 读数据│  │
 │  └───────────────────────┬────────────────────────────┘  │
 └──────────────────────────│───────────────────────────────┘
                            │ GET /api/plugin/gui（宿主拉取）
@@ -197,9 +197,10 @@ src/
 
 gui/                    # 仓库根，宿主直接加载，不参与服务端 bundle
 ├── plugin.toml         # id / contract / capabilities / entry
-├── init.ts             # defineWindow：面板、命令、入口
-├── panel.ts            # 三个视图的 ui 树
-├── state.ts            # 纯状态与格式化（可单测）
+├── init.ts             # defineWindow：面板、命令、侧边栏槽位、标题栏入口、RPC 调用
+├── panel.ts            # 三个视图的 ui 树（CommonJS）
+├── state.ts            # 纯状态与格式化（CommonJS，可单测）
+├── types.d.ts          # GUI 内部共享的结构类型
 ├── tsconfig.json       # extends gui-experimental/tsconfig.json
 └── locales/{zh,en}.json
 ```
@@ -558,18 +559,32 @@ description = "Browse and search this project's memory"
 capabilities = ["server-rpc"]
 ```
 
-`init.ts` 骨架：
+`init.ts` 骨架（宿主 `@opencode/plugin` / `@opencode/ui` 声明为 CommonJS `export =`，用 `require` + `module.exports`）：
 
 ```ts
-import plugin from "@opencode/plugin"
-import ui from "@opencode/ui"
+const plugin = require("@opencode/plugin")
+const ui = require("@opencode/ui")
 
-export default plugin.defineWindow((ctx) => {
+module.exports = plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
   const I18n = ctx.GetService("I18n")
   const Layout = ctx.GetService("Layout")
   const changed = ctx.CreateSignal()
   let state = { tag: "idle", overview: undefined, results: [] }
+
+  // 左侧边栏入口：props 为 { server?, directory? }，不含 sessionId
+  ctx.AddSlot({
+    id: "sidebar",
+    at: "sidebar.section",
+    order: 10,
+    render: (view, props) =>
+      ui.col({ w: "full", pad: 8 }, [
+        ui.button({
+          text: I18n.T("open"),
+          onPress: view.Handler(() => Layout.OpenPanel("main")),
+        }),
+      ]),
+  })
 
   ctx.AddCommand({
     id: "open",
@@ -587,6 +602,9 @@ export default plugin.defineWindow((ctx) => {
           renderBody(state, view, () => load(props.sessionId)),
         ]),
       ),
+    onFocus: (props) => {
+      void load(props.sessionId)
+    },
   })
 
   async function load(sessionID: string) {
@@ -600,7 +618,11 @@ export default plugin.defineWindow((ctx) => {
 约束：
 
 - 渲染回调必须同步：先读缓存，再去 `task.spawn` 异步拉取，完成后 `changed.Fire()`；
-- 所有数据来自 `Server.RpcAsync`；不碰 `Workspace` / `App` 文件 API；
+- GUI 内所有模块都是 CommonJS（`module.exports` / `require("./state.ts")`），`gui/` 内的 `.ts` 文件是脚本而非 ESM，需避免跨文件顶层同名声明；
+- 状态迁移与格式化集中在 `gui/state.ts`（纯函数、可在 `bun test` 中经 `require` 测试）；`gui/panel.ts` 只负责把状态映射成 `ui.*` 树；
+- 所有数据来自 `Server.RpcAsync`；不碰 `Workspace` / `App` 文件 API；CI 额外 grep `GetService("Workspace")` / `DataFileAsync` / `GetService("Process")`；
+- 左侧边栏入口用 `ctx.AddSlot`，槽位为 `sidebar.section` / `sidebar.header` / `sidebar.footer`（`SidebarSlotProps` 只有 `server` / `directory`，按项目作用域渲染，不要依赖 `sessionId`）；会话行菜单可另用 `ctx.AddMenuItem({ menu: "session.row", ... })`；
+- 右侧会话面板用 `ctx.AddPanel`，从侧栏 `+` 菜单、命令或 `Layout.OpenPanel("main")` 打开；`AddTitlebarItem` 是标题栏末端 pill（Side-Tabs 布局下 1.22 会移到 sidebar footer，除非 `alwaysInTitlebar: true`），不能替代左侧栏入口；
 - 三个视图：长期记忆 `ui.markdown`、每日日志列表 + `ui.markdown`、搜索结果列表（路径 + 行号 + 片段）；
 - 不引入 React/Solid/JSX 运行时；需要 JSX 时宿主用 `__rune_jsx` 直接编译 TSX，但 0.2.0 用 `ui.*` 函数即可；
 - i18n：`locales/zh.json`、`locales/en.json`，`I18n.T` 读取。
@@ -924,7 +946,7 @@ jobs:
       - run: node scripts/check-gui-bundle.mjs
 ```
 
-`scripts/check-gui-bundle.mjs`（本地可执行，CI 必跑）校验远程 GUI bundle 限制：文件数 ≤ 512、单文件 ≤ 2 MiB、合计 ≤ 16 MiB、扩展名在宿主白名单内、无指向目录外的符号链接、`plugin.toml` 通过 `plugin.schema.json` 校验。
+`scripts/check-gui-bundle.mjs`（本地可执行，CI 必跑）校验远程 GUI bundle 限制：文件数 ≤ 512、单文件 ≤ 2 MiB、合计 ≤ 16 MiB、扩展名在宿主白名单内、无指向目录外的符号链接、`plugin.toml` 通过 `plugin.schema.json` 校验（`plugin.toml` 是清单，不计入文件数/扩展名统计，但仍校验 entry 存在且在 `gui/` 内）。
 
 > 依赖用 `npm ci`（仓库当前只有 `package-lock.json`），测试用 Bun；若以后切换到 `bun.lock`，把安装步骤换成 `bun install --frozen-lockfile`，并把 `npx` 换成 `bunx`。
 
@@ -1091,7 +1113,7 @@ jobs:
 | `Rpc.define` / `ctx.rpc.register`（`@opencode/plugin/rpc`） | 声明并注册 `project-memory` RPC（`overview` / `readDaily` / `search`） |
 | `registration.events.emit` | 后续写操作完成后通知 GUI 刷新 |
 | `plugin.defineWindow`（`@opencode/plugin`） | GUI window half 入口 |
-| `ctx.AddPanel` / `ctx.AddCommand` / `ctx.AddTitlebarItem` | GUI 面板、命令、入口按钮 |
+| `ctx.AddPanel` / `ctx.AddCommand` / `ctx.AddSlot` / `ctx.AddTitlebarItem` | GUI 右侧面板、命令、左侧边栏槽位（`sidebar.section` 等与 `session.row` 菜单）、标题栏 pill |
 | `ctx.GetService("Server").RpcAsync` | GUI 调用服务端 RPC（需要 `server-rpc`） |
 | `ctx.CreateSignal()` / `view.Memo` / `view.Handler` | GUI 响应式刷新与事件回调 |
 | `@opencode/ui` 的 `ui.*` 节点 | GUI 视图（无 React/Solid） |

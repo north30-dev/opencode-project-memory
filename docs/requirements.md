@@ -201,7 +201,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-9.3 | 提供一个"项目记忆"面板，含三个视图：长期记忆、每日日志、搜索 | P0 |
 | FR-9.4 | 面板所需的全部数据通过服务端 RPC 获取；GUI 不得直接读取工作区文件 | P0 |
 | FR-9.5 | 0.2.0 面板只读；写入（追加 daily、触发 consolidate、编辑 `MEMORY.md`）留到后续版本 | P1 |
-| FR-9.6 | 通过命令与标题栏/侧边栏入口打开面板；命令 id 为 `project-memory.open` | P1 |
+| FR-9.6 | 通过命令、左侧边栏入口与可选标题栏入口打开面板：命令在插件内 id 为 `open`（完整 id `project-memory.open`）；左侧边栏用 `ctx.AddSlot` 的 `sidebar.section` 槽位；标题栏 pill 用 `ctx.AddTitlebarItem` | P1 |
 | FR-9.7 | 文案走宿主 i18n，提供 `locales/zh.json` 与 `locales/en.json`，缺失时回退 en | P2 |
 | FR-9.8 | 目标宿主为 OpenCode Desktop 2.6.x（GUI contract 1.22）；宿主不支持时 GUI 不加载，服务端功能不受影响 | P0 |
 | FR-9.9 | GUI 页面使用宿主提供的 `ui.*` 声明式节点与 `ctx.CreateSignal()`，不引入 React/Solid 等前端框架，不增加打包步骤 | P0 |
