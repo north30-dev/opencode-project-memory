@@ -1,6 +1,14 @@
+/**
+ * 记忆路径解析模块。
+ *
+ * 关键约束：插件是共享服务进程中的多项目实例，禁止使用 `process.cwd()`；
+ * 项目根必须从会话目录、canonical 路径或插件 location 推导。
+ * 固定布局：`<项目根>/.opencode/memory/`。
+ */
 import { readFile, stat } from "node:fs/promises"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 
+/** 一个项目的全部记忆路径；`dailyFile` 负责按日期生成日志文件路径。 */
 export interface MemoryPaths {
   readonly projectRoot: string
   readonly root: string
@@ -9,6 +17,7 @@ export interface MemoryPaths {
   readonly dailyFile: (date: string) => string
 }
 
+/** 解析路径所需的最小上下文（仅依赖 location 与 session.get，便于测试替身）。 */
 export interface MemoryPathContext {
   readonly location: {
     readonly directory: string
@@ -21,6 +30,7 @@ export interface MemoryPathContext {
   }
 }
 
+/** 无法定位项目根时抛出的专用错误，调用方据此区分路径问题与 IO 故障。 */
 export class MemoryPathError extends Error {
   constructor(message: string) {
     super(message)
@@ -98,6 +108,7 @@ export async function resolveMemoryPaths(
   throw new MemoryPathError("无法定位项目根：会话、canonical 与插件目录均不可用")
 }
 
+/** 读取会话所属目录；会话不存在或 API 失败时返回 undefined 交给后备路径。 */
 async function sessionDirectory(
   ctx: MemoryPathContext,
   sessionID: string,
@@ -110,6 +121,11 @@ async function sessionDirectory(
   }
 }
 
+/**
+ * 从 worktree 的 `.git` 文件解析主仓库根。
+ * `.git` 内容形如 `gitdir: <主仓库>/.git/worktrees/<名称>`；
+ * 解析失败（如 submodule 的 `.git/modules/...`）返回 undefined，保留自身目录。
+ */
 async function worktreeRoot(worktreeDir: string): Promise<string | undefined> {
   const content = await readFileText(join(worktreeDir, ".git"))
   if (!content) return undefined
@@ -128,6 +144,7 @@ async function worktreeRoot(worktreeDir: string): Promise<string | undefined> {
   return resolve(normalized.slice(0, index))
 }
 
+/** 容错的 stat：路径不存在或不可访问时返回 undefined。 */
 async function statOrUndefined(
   path: string,
 ): Promise<Awaited<ReturnType<typeof stat>> | undefined> {
@@ -138,6 +155,7 @@ async function statOrUndefined(
   }
 }
 
+/** 容错读取文本文件：失败时返回 undefined，不向上抛错。 */
 async function readFileText(path: string): Promise<string | undefined> {
   try {
     return await readFile(path, "utf8")

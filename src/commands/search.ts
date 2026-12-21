@@ -1,3 +1,7 @@
+/**
+ * `/memory-search` 命令：解析查询词与 `--scope/--mode/--limit` 选项，
+ * 复用 `searchMemory` 检索并通过 synthetic 消息返回格式化结果。
+ */
 import type { Plugin } from "@opencode/plugin"
 import { errorMessage, log } from "../log.ts"
 import { resolveMemoryPaths } from "../memory/paths.ts"
@@ -10,6 +14,7 @@ const SCOPES: readonly SearchScope[] = ["all", "memory", "daily"]
 const DEFAULT_LIMIT = 10
 const MAX_LIMIT = 50
 
+/** 命令解析结果：成功返回规范化参数，失败返回给用户看的错误文案。 */
 export type ParsedSearchCommand =
   | {
       readonly ok: true
@@ -64,6 +69,7 @@ export function parseSearchCommand(text: string): ParsedSearchCommand {
   return { ok: true, query, mode, scope, limit }
 }
 
+/** 注册 `/memory-search` 命令；解析失败或检索异常都通过 synthetic 消息反馈。 */
 export async function registerSearchCommand(ctx: Plugin.Context): Promise<void> {
   await ctx.command.transform((editor) => {
     editor.add({

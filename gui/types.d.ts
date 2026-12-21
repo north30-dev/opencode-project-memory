@@ -1,11 +1,14 @@
-// Ambient structural types shared by gui/*.ts (checked with gui/tsconfig.json).
+// gui/*.ts 共用的环境声明类型（由 gui/tsconfig.json 类型检查）。
+// 这些接口必须与 src/rpc.ts 的 RPC 输出结构保持一致。
 
+/** overview 中的单日摘要。 */
 interface GuiOverviewDaily {
   date: string
   entries: number
   modified?: number
 }
 
+/** overview RPC 的归一化输出。 */
 interface GuiOverview {
   projectRoot: string
   memory: string
@@ -13,11 +16,13 @@ interface GuiOverview {
   daily: GuiOverviewDaily[]
 }
 
+/** 标签页、检索模式/范围与通用加载状态。 */
 type GuiTab = "memory" | "daily" | "search"
 type GuiSearchMode = "keyword" | "semantic" | "hybrid"
 type GuiSearchScope = "all" | "memory" | "daily"
 type GuiLoadStatus = "idle" | "loading" | "ready" | "error"
 
+/** 搜索命中项（与 RPC search 的 hit 对应）。 */
 interface GuiSearchHit {
   path: string
   chunkID: string
@@ -29,6 +34,7 @@ interface GuiSearchHit {
   date?: string
 }
 
+/** Server.RpcAsync 返回的 HTTP 响应包装。 */
 interface GuiRpcResponse {
   ok: boolean
   status?: number
@@ -37,12 +43,14 @@ interface GuiRpcResponse {
   error?: string
 }
 
+/** 发起一次搜索时的查询条件。 */
 interface GuiSearchRequest {
   query: string
   mode: GuiSearchMode
   scope: GuiSearchScope
 }
 
+/** 面板完整状态：当前会话、标签页及三块数据的加载状态。 */
 interface GuiState {
   session: string
   tab: GuiTab
@@ -59,6 +67,7 @@ interface GuiState {
   }
 }
 
+/** 面板视图可触发的用户操作集合。 */
 interface GuiPanelActions {
   readonly queryEditor: Editor
   refresh(): void
@@ -69,6 +78,7 @@ interface GuiPanelActions {
   search(): void
 }
 
+/** 注入给控制器的宿主能力与回调。 */
 interface GuiControllerDeps {
   readonly queryEditor: Editor
   readonly i18n: Pick<I18nService, "T">
@@ -77,6 +87,7 @@ interface GuiControllerDeps {
   fire(): void
 }
 
+/** 面板控制器接口（由 gui/controller.ts 实现）。 */
 interface GuiController {
   readonly actions: GuiPanelActions
   getState(): GuiState

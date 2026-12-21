@@ -1,3 +1,9 @@
+/**
+ * 日期工具：统一使用本地时区的 `YYYY-MM-DD`。
+ *
+ * daily 文件名、`memory_append` 的 `date` 参数与 GUI/RPC 读取都依赖这里的
+ * 格式校验与“不能是未来日期”约束，保持单一事实来源。
+ */
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
 
 /** 本地时区的 YYYY-MM-DD（FR-2.4）。 */
@@ -34,6 +40,7 @@ export function assertReadableDate(date: string, now: Date = new Date()): void {
   if (date > todayLocal(now)) throw new Error(`不能读取未来日期：${date}`)
 }
 
+/** 校验日期格式与日历真实性（如 2026-02-30 不存在）。 */
 function assertValidDate(date: string): void {
   if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     if (parseDate(date) !== undefined) return
@@ -42,6 +49,10 @@ function assertValidDate(date: string): void {
   throw new Error(`日期格式无效：${date}，应为 YYYY-MM-DD`)
 }
 
+/**
+ * 解析 `YYYY-MM-DD` 并确认是真实日历日期。
+ * 通过回读本地 Date 的年月日，排除 2 月 30 日等会被 Date 自动进位的值。
+ */
 function parseDate(date: string): { year: number; month: number; day: number } | undefined {
   const match = DATE_PATTERN.exec(date)
   if (!match) return undefined

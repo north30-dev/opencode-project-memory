@@ -1,6 +1,7 @@
-// Window half of the project-memory GUI plugin.
-// CommonJS entry: the host loads `module.exports = plugin.defineWindow(...)`.
-// Data comes exclusively from the server RPC `project-memory` via Server.RpcAsync.
+// project-memory GUI 插件的窗口侧入口。
+// 宿主以 CommonJS 加载 `module.exports = plugin.defineWindow(...)`；
+// 所有数据都只通过 Server.RpcAsync 调用服务端 RPC `project-memory` 获取，
+// 禁止使用 Workspace/App 文件 API（远程 GUI 只能访问来源 server）。
 
 const plugin: PluginLibrary = require("@opencode/plugin")
 const ui: UiLibrary = require("@opencode/ui")
@@ -13,9 +14,11 @@ module.exports = plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
   const I18n = ctx.GetService("I18n")
   const Layout = ctx.GetService("Layout")
+  // changed 信号驱动面板重渲染；queryEditor 是搜索输入框的受控编辑器。
   const changed = ctx.CreateSignal()
   const queryEditor = ctx.CreateEditor("")
 
+  // 控制器不直接依赖宿主全局对象，所有副作用通过 deps 注入，便于单元测试。
   const deps: GuiControllerDeps = {
     queryEditor,
     i18n: I18n,
@@ -30,9 +33,8 @@ module.exports = plugin.defineWindow((ctx) => {
   queryEditor.Changed.Connect(() => changed.Fire())
   queryEditor.Submitted.Connect(() => controller.actions.search())
 
-  // Left sidebar entry: slot props only carry server/directory, so it opens the
-  // panel for the routed session via Layout.OpenPanel. Styled as a native
-  // sidebar nav row (icon + label, left aligned, quiet hover fill).
+  // 左侧边栏入口：sidebar.section 槽位只提供 server/directory，
+  // 因此通过 Layout.OpenPanel 打开当前路由会话的面板；样式仿原生导航行（图标 + 文案）。
   ctx.AddSlot({
     id: "sidebar",
     at: "sidebar.section",
@@ -62,6 +64,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ]),
   })
 
+  // 命令面板入口：插件内 id 为 open，完整 id 为 project-memory.open。
   ctx.AddCommand({
     id: "open",
     title: I18n.T("command.open"),
@@ -78,6 +81,7 @@ module.exports = plugin.defineWindow((ctx) => {
     width: 420,
     mobile: { title: I18n.T("title"), order: 100, kind: "drawer", icon: "brain" },
     render: (view, props) => {
+      // 渲染前同步会话与数据加载状态；Memo 的 key 汇总所有影响视图的版本号。
       controller.render(props.sessionId, props.directory)
       return view.Memo(
         "project-memory",

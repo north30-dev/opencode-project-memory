@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Validates the remote GUI bundle under gui/ against the host limits (NFR-11):
-// <= 512 files, <= 2 MiB per file, <= 16 MiB total, whitelisted extensions,
-// no symlink escaping gui/, and plugin.toml against plugin.schema.json.
+// 校验 gui/ 下的远程 GUI bundle 是否满足宿主限制（NFR-11）：
+// 文件数 <= 512、单文件 <= 2 MiB、总大小 <= 16 MiB、扩展名在白名单内、
+// 符号链接不得逃出 gui/，并按 plugin.schema.json 校验 plugin.toml。
 
 import { lstat, readdir, readFile, realpath } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, extname, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
+// 与宿主远程 GUI 拉取限制保持一致的常量。
 const MAX_FILES = 512
 const MAX_FILE_BYTES = 2 * 1024 * 1024
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024
@@ -23,7 +24,7 @@ const ALLOWED_EXTENSIONS = new Set([
   ".svg",
 ])
 
-/** Minimal flat TOML parser: strings, string arrays, booleans and numbers. */
+/** 极简扁平 TOML 解析器：支持字符串、字符串数组、布尔值与数字，不支持表结构。 */
 function parseToml(text) {
   const result = {}
   const lines = text.split(/\r?\n/)
@@ -40,6 +41,7 @@ function parseToml(text) {
   return result
 }
 
+/** 解析单个 TOML 值，非法时抛出带行号的错误。 */
 function parseTomlValue(raw, line) {
   const value = raw.trim()
   if (value === "true") return true
@@ -69,12 +71,14 @@ function parseTomlValue(raw, line) {
   throw new Error(`第 ${line} 行值无法解析：${value}`)
 }
 
+/** 返回 JSON Schema 语义下的值类型（整数细分为 integer）。 */
 function typeOfValue(value) {
   if (Array.isArray(value)) return "array"
   if (typeof value === "number") return Number.isInteger(value) ? "integer" : "number"
   return typeof value
 }
 
+/** 校验 schema 用到的子集：type/enum/pattern/items/required/additionalProperties 等。 */
 function validateSchema(schema, value, location, errors) {
   if (!schema || typeof schema !== "object") return
 
@@ -130,6 +134,7 @@ function validateSchema(schema, value, location, errors) {
   }
 }
 
+/** 递归扫描 gui/；符号链接必须解析到 gui/ 内部，且不允许目录链接。 */
 async function walk(dir, rootDir, state) {
   const entries = await readdir(dir, { withFileTypes: true })
   for (const entry of entries) {
@@ -165,8 +170,9 @@ async function walk(dir, rootDir, state) {
   }
 }
 
+/** 累计文件数与大小并检查扩展名、单文件大小；plugin.toml 另行做 schema 校验。 */
 function addFile(rel, size, state) {
-  // plugin.toml is the manifest; validate it separately against plugin.schema.json.
+  // plugin.toml 是清单文件，单独按 plugin.schema.json 校验，不计入 bundle 文件限制。
   if (rel === "plugin.toml") return
   state.files += 1
   state.totalBytes += size
@@ -182,6 +188,10 @@ function addFile(rel, size, state) {
   }
 }
 
+/**
+ * 检查指定仓库根下的 gui/ bundle。
+ * 返回 `{ ok, errors, files, totalBytes }`，供脚本与测试共用。
+ */
 export async function checkGuiBundle(root = repoRoot) {
   const guiDir = join(root, "gui")
   const manifestPath = join(guiDir, "plugin.toml")
@@ -240,8 +250,10 @@ export async function checkGuiBundle(root = repoRoot) {
   }
 }
 
+// 仓库根目录：脚本位于 <repo>/scripts/ 下。
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 
+// 仅当脚本被直接执行（而非被测试 import）时运行 CLI 逻辑。
 const isMain =
   process.argv[1] !== undefined && pathToFileURL(resolve(process.argv[1])).href === import.meta.url
 

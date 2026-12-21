@@ -1,6 +1,8 @@
-// Pure state and formatting helpers for the project-memory GUI panel.
-// CommonJS module: the host loads plugin code as CommonJS (module.exports / require).
+// project-memory GUI 面板的纯状态转移与格式化工具。
+// CommonJS 模块：宿主以 CommonJS 加载插件代码（module.exports / require）；
+// 所有函数不修改入参、返回新状态，便于测试与 Memo 渲染比较。
 
+/** 返回面板初始状态：默认展示长期记忆页，所有数据尚未加载。 */
 function initialState(): GuiState {
   return {
     session: "",
@@ -19,12 +21,13 @@ function initialState(): GuiState {
   }
 }
 
-/** Switching sessions discards cached data from the previous project. */
+/** 切换会话时丢弃上一个项目的全部缓存数据，回到初始状态。 */
 function switchSession(state: GuiState, sessionID: string): GuiState {
   if (state.session === sessionID) return state
   return { ...initialState(), session: sessionID }
 }
 
+/** overview 开始加载：保留旧数据避免列表闪烁，仅切换加载状态。 */
 function applyOverviewStarted(state: GuiState): GuiState {
   return {
     ...state,
@@ -32,6 +35,10 @@ function applyOverviewStarted(state: GuiState): GuiState {
   }
 }
 
+/**
+ * overview 加载成功：对未知的 RPC JSON 做防御性字段归一化，
+ * 并根据 daily 列表调整当前选中日期（原日期仍存在则保留，否则选最新一天）。
+ */
 function applyOverviewSuccess(state: GuiState, raw: unknown): GuiState {
   const record = isRecord(raw) ? raw : {}
   const data: GuiOverview = {
@@ -61,6 +68,7 @@ function applyOverviewSuccess(state: GuiState, raw: unknown): GuiState {
   }
 }
 
+/** overview 加载失败：保留已有数据以便重试时继续展示。 */
 function applyOverviewFailure(state: GuiState, message: string): GuiState {
   return {
     ...state,
@@ -68,6 +76,7 @@ function applyOverviewFailure(state: GuiState, message: string): GuiState {
   }
 }
 
+/** daily 开始加载：切换到目标日期并清空旧内容。 */
 function applyDailyStarted(state: GuiState, date: string): GuiState {
   return {
     ...state,
@@ -75,7 +84,7 @@ function applyDailyStarted(state: GuiState, date: string): GuiState {
   }
 }
 
-/** Ignores stale responses for a date that is no longer selected. */
+/** daily 加载成功；忽略已不再是当前选中日期的过期响应。 */
 function applyDailySuccess(state: GuiState, date: string, content: string): GuiState {
   if (state.daily.date !== date) return state
   return {
@@ -84,6 +93,7 @@ function applyDailySuccess(state: GuiState, date: string, content: string): GuiS
   }
 }
 
+/** daily 加载失败；同样丢弃过期日期的错误响应。 */
 function applyDailyFailure(state: GuiState, date: string, message: string): GuiState {
   if (state.daily.date !== date) return state
   return {
@@ -92,6 +102,7 @@ function applyDailyFailure(state: GuiState, date: string, message: string): GuiS
   }
 }
 
+/** 搜索开始：记录本次查询/模式/范围并进入加载态。 */
 function applySearchStarted(state: GuiState, request: GuiSearchRequest): GuiState {
   return {
     ...state,
@@ -107,6 +118,7 @@ function applySearchStarted(state: GuiState, request: GuiSearchRequest): GuiStat
   }
 }
 
+/** 搜索成功：归一化命中项，保留空 chunkID 之外的合法条目。 */
 function applySearchSuccess(state: GuiState, raw: unknown): GuiState {
   const record = isRecord(raw) ? raw : {}
   const hits: GuiSearchHit[] = []
@@ -129,6 +141,7 @@ function applySearchSuccess(state: GuiState, raw: unknown): GuiState {
   }
 }
 
+/** 归一化单条命中：缺少 path/chunkID 时视为无效并返回 undefined。 */
 function normalizeHit(item: Record<string, unknown>): GuiSearchHit | undefined {
   const path = typeof item.path === "string" ? item.path : ""
   const chunkID = typeof item.chunkID === "string" ? item.chunkID : ""
@@ -156,6 +169,7 @@ function normalizeHit(item: Record<string, unknown>): GuiSearchHit | undefined {
   }
 }
 
+/** 搜索失败：保留查询条件与已有结果，只记录错误信息。 */
 function applySearchFailure(state: GuiState, message: string): GuiState {
   return {
     ...state,
@@ -172,23 +186,27 @@ function cancelSearchLoading(state: GuiState): GuiState {
   }
 }
 
+/** 切换标签页；未变化时返回原状态以配合 Memo 跳过重渲染。 */
 function setTab(state: GuiState, tab: GuiTab): GuiState {
   return state.tab === tab ? state : { ...state, tab }
 }
 
+/** 更新搜索模式。 */
 function setSearchMode(state: GuiState, mode: GuiSearchMode): GuiState {
   return { ...state, search: { ...state.search, mode } }
 }
 
+/** 更新搜索范围。 */
 function setSearchScope(state: GuiState, scope: GuiSearchScope): GuiState {
   return { ...state, search: { ...state.search, scope } }
 }
 
+/** 判断值是否为非空对象记录（数组也会被当作 object，调用方按需再排除）。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
 }
 
-/** Turns a ServerResponse from RpcAsync into a readable error message. */
+/** 把 RpcAsync 的响应解析成可读的错误信息（依次尝试 json.message、json.text、error、text、HTTP 状态）。 */
 function parseRpcError(response: GuiRpcResponse | undefined): string {
   if (!response) return "no response"
   if (isRecord(response.json)) {
@@ -202,6 +220,7 @@ function parseRpcError(response: GuiRpcResponse | undefined): string {
   return `HTTP ${response.status ?? 0}`
 }
 
+/** 判断 RpcAsync 响应是否成功且带有 JSON 响应体。 */
 function isRpcOk(response: unknown): response is GuiRpcResponse & { json: unknown } {
   return isRecord(response) && response.ok === true && response.json !== undefined
 }
@@ -219,6 +238,7 @@ function rpcOutput(response: unknown): unknown {
   return body
 }
 
+/** 将行号数组格式化为 `Lx` 或 `Lx–Ly`；无行号时返回空串。 */
 function formatLines(lines: readonly number[] | undefined): string {
   if (!Array.isArray(lines) || lines.length === 0) return ""
   const start = lines[0]
@@ -228,16 +248,19 @@ function formatLines(lines: readonly number[] | undefined): string {
   return `L${start}\u2013L${end}`
 }
 
+/** 命中标签：优先段落标题，其次 daily 日期。 */
 function hitTitle(hit: GuiSearchHit): string {
   if (typeof hit.heading === "string" && hit.heading !== "") return hit.heading
   if (typeof hit.date === "string" && hit.date !== "") return hit.date
   return ""
 }
 
+/** 转义正则元字符，用于把用户查询词安全地拼进高亮正则。 */
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+/** 高亮片段：`match=true` 表示命中查询词的部分。 */
 interface GuiHighlightSegment {
   text: string
   match: boolean

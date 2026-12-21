@@ -1,5 +1,10 @@
+/**
+ * 检索结果的文本格式化：给 AI 工具/命令返回紧凑、可读的列表。
+ * 输出明确包含路径、行号范围、标题/日期及片段，并提示降级与无结果。
+ */
 import type { SearchHit, SearchOutput } from "./types.ts"
 
+/** 行号范围格式：单行为 `:N`，多行为 `:N-M`，缺失时为空串。 */
 function formatRange(hit: SearchHit): string {
   const start = hit.lines[0]
   const end = hit.lines[1]
@@ -8,6 +13,7 @@ function formatRange(hit: SearchHit): string {
   return `:${start}-${end}`
 }
 
+/** 优先用段落标题，其次用 daily 日期作为结果标签。 */
 function hitLabel(hit: SearchHit): string {
   if (hit.heading && hit.heading.trim() !== "") return hit.heading
   if (hit.date && hit.date.trim() !== "") return hit.date

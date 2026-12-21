@@ -1,3 +1,8 @@
+/**
+ * `/memory-consolidate [days]` 命令：读取最近 N 天 daily 日志，
+ * 组装提示词后交给模型用 Edit 合并去重并改写 MEMORY.md。
+ * 提示词过长时会截断，避免超出模型上下文。
+ */
 import { readdir } from "node:fs/promises"
 import type { Plugin } from "@opencode/plugin"
 import { MEMORY_FILE_HINT } from "../instructions.ts"
@@ -31,6 +36,10 @@ export function parseDays(text: string): { days: number; note?: string } {
   return { days: value }
 }
 
+/**
+ * 收集最近 `days` 天（含今天）内非空的 daily 日志，按日期倒序返回。
+ * 只去掉日期标题后仍有内容的日志才计入。
+ */
 export async function collectDailyLogs(
   paths: MemoryPaths,
   days: number,
@@ -55,6 +64,7 @@ function stripDateHeading(content: string): string {
   return content.replace(/^#\s+\d{4}-\d{2}-\d{2}[^\n]*\n?/, "").trim()
 }
 
+/** 组装发给模型的整理提示词：当前 MEMORY.md 全文 + 最近日志 + 整理要求。 */
 export function buildConsolidatePrompt(
   memoryText: string | undefined,
   logs: readonly DailyLog[],
@@ -82,6 +92,7 @@ ${daily}
 5. 完成后用一两句话总结改了什么`
 }
 
+/** 注册 `/memory-consolidate` 命令；无日志时用 synthetic 消息直接反馈。 */
 export async function registerConsolidateCommand(ctx: Plugin.Context): Promise<void> {
   await ctx.command.transform((editor) => {
     editor.add({
@@ -126,6 +137,7 @@ export async function registerConsolidateCommand(ctx: Plugin.Context): Promise<v
   })
 }
 
+/** 列出 daily 目录下合法的日期文件名（不含 `.md`）；目录不存在视为空。 */
 async function readDailyNames(paths: MemoryPaths): Promise<string[]> {
   try {
     const entries = await readdir(paths.dailyDir)

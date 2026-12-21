@@ -1,3 +1,9 @@
+/**
+ * 检索入口：加载记忆文件 → 分块 → 交给检索提供者。
+ *
+ * 工具 `memory_search`、命令 `/memory-search` 与 RPC `search` 共用这里的
+ * `searchMemory`，保证三端结果与降级行为一致。
+ */
 import { readdir } from "node:fs/promises"
 import { basename } from "node:path"
 import { isValidDate, todayLocal } from "../date.ts"
@@ -11,6 +17,7 @@ const DAILY_FILE_PATTERN = /^(\d{4}-\d{2}-\d{2})\.md$/
 const DEFAULT_LIMIT = 20
 const MAX_LIMIT = 100
 
+/** 检索请求参数；未提供时使用 keyword / all / 默认条数。 */
 export interface SearchRequest {
   readonly query: string
   readonly mode?: SearchMode
@@ -18,6 +25,7 @@ export interface SearchRequest {
   readonly limit?: number
 }
 
+/** 归一化 limit：非法或非正数回落默认值，超过上限则截断。 */
 function resolveLimit(limit: number | undefined): number {
   if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_LIMIT
   const floored = Math.floor(limit)
@@ -52,10 +60,12 @@ export async function listDailyDates(
   return dates.sort()
 }
 
+/** 从 daily 文件路径反推日期；文件名不合法时返回 undefined。 */
 export function dailyDateOf(path: string): string | undefined {
   return DAILY_FILE_PATTERN.exec(basename(path))?.[1]
 }
 
+/** 按 scope 读取并分块记忆内容；缺失文件静默跳过，IO 错误继续抛出。 */
 export async function loadChunks(
   paths: MemoryPaths,
   scope: SearchScope = "all",

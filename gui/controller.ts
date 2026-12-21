@@ -1,8 +1,15 @@
-// Loading, retry and request-race logic for the project-memory GUI panel.
-// Kept free of host globals (deps are injected) so it can be unit tested in bun.
+// project-memory GUI 面板的数据加载、重试与请求竞态控制。
+// 不直接引用宿主全局对象（依赖通过 deps 注入），因此可在 bun 中做单元测试。
 
 const controllerStateLib = require("./state.ts")
 
+/**
+ * 创建面板控制器。
+ * 约定：
+ * - 每个异步请求返回后都检查会话是否已切换，避免旧项目数据串入；
+ * - 搜索用递增的 searchSeq 丢弃过期响应；
+ * - 自动加载只在 idle 状态触发，错误状态交给显式刷新/重试。
+ */
 function createController(deps: GuiControllerDeps): GuiController {
   let state: GuiState = controllerStateLib.initialState()
   let directory = ""
@@ -43,6 +50,10 @@ function createController(deps: GuiControllerDeps): GuiController {
     return state
   }
 
+  /**
+   * 绑定当前会话与目录；切换会话时清空上一个项目的缓存状态，
+   * 并递增 searchSeq 使在途搜索响应失效。
+   */
   function bindSession(sessionID: string, nextDirectory: string): void {
     directory = nextDirectory
     if (state.session === sessionID) return
@@ -50,6 +61,7 @@ function createController(deps: GuiControllerDeps): GuiController {
     searchSeq++
   }
 
+  /** 构造 RPC 选项：携带 directory 作用域，空目录时不传。 */
   function rpcOptions(dir: string): ServerRequestOptions | undefined {
     return dir === "" ? undefined : { directory: dir }
   }
@@ -61,6 +73,7 @@ function createController(deps: GuiControllerDeps): GuiController {
     loadOverview(sessionID, directory)
   }
 
+  /** 拉取 overview；成功后若 daily 仍为 idle 则自动加载选中的日期。 */
   function loadOverview(sessionID: string, dir: string): void {
     if (sessionID === "" || state.session !== sessionID) return
     state = controllerStateLib.applyOverviewStarted(state)
@@ -85,12 +98,14 @@ function createController(deps: GuiControllerDeps): GuiController {
     })
   }
 
+  /** 仅在已选中日期且 daily 为 idle 时自动加载当天内容。 */
   function ensureDaily(sessionID: string, dir: string): void {
     const date = state.daily.date
     if (sessionID === "" || date === "" || state.daily.status !== "idle") return
     loadDaily(sessionID, date, dir)
   }
 
+  /** 拉取指定日期日志；响应返回时校验会话仍一致，切换日期后的旧响应由 state 层忽略。 */
   function loadDaily(sessionID: string, date: string, dir: string): void {
     if (sessionID === "" || state.session !== sessionID) return
     state = controllerStateLib.applyDailyStarted(state, date)
@@ -117,6 +132,7 @@ function createController(deps: GuiControllerDeps): GuiController {
     })
   }
 
+  /** 手动刷新：重新拉取 overview，并在有选中日期时同时刷新 daily。 */
   function refresh(sessionID: string): void {
     if (sessionID === "" || state.session !== sessionID) return
     if (state.overview.status !== "loading") {
@@ -136,6 +152,7 @@ function createController(deps: GuiControllerDeps): GuiController {
     }
   }
 
+  /** 执行搜索：空查询直接提示；用序号标记本次请求，只接受最新一次响应。 */
   function runSearch(): void {
     const sessionID = state.session
     if (sessionID === "") return
@@ -178,12 +195,14 @@ function createController(deps: GuiControllerDeps): GuiController {
     })
   }
 
+  /** 面板渲染前调用：绑定会话并触发必要的首次加载。 */
   function render(sessionID: string, nextDirectory: string): void {
     bindSession(sessionID, nextDirectory)
     ensureOverview(sessionID)
     ensureDaily(sessionID, directory)
   }
 
+  /** 面板获得焦点时调用：绑定会话并刷新数据。 */
   function focus(sessionID: string, nextDirectory: string): void {
     bindSession(sessionID, nextDirectory)
     refresh(sessionID)
@@ -192,6 +211,7 @@ function createController(deps: GuiControllerDeps): GuiController {
   return { getState, actions, render, focus }
 }
 
+/** 将捕获的异常转为可展示的错误文本。 */
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

@@ -1,3 +1,9 @@
+/**
+ * 记忆分块模块。
+ *
+ * 分块是检索与评分的基本单位：MEMORY.md 按 `## ` 段落切分，daily 按每条
+ * `- ` 列表条目切分。分块 ID 必须跨次运行稳定，用于 GUI 列表 key 与命中去重。
+ */
 import { createHash } from "node:crypto"
 import { basename } from "node:path"
 import type { MemoryChunk } from "./types.ts"
@@ -12,10 +18,12 @@ function chunkID(path: string, anchor: string, occurrence: number): string {
   return createHash("sha256").update(`${path}\0${anchor}\0${occurrence}`).digest("hex").slice(0, 16)
 }
 
+/** 统一换行符为 LF 后按行拆分，行号始终以拆分后的行序列为准。 */
 function normalizeLines(content: string): string[] {
   return content.replace(/\r\n?/g, "\n").split("\n")
 }
 
+/** 从后向前跳过空行，返回分块最后一行的下标（避免把尾随空行算进行号范围）。 */
 function trimTrailingEmpty(lines: readonly string[], start: number, end: number): number {
   let last = end
   while (last > start && lines[last]?.trim() === "") last--

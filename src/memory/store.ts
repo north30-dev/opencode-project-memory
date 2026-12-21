@@ -1,7 +1,14 @@
+/**
+ * 记忆文件读写工具。
+ *
+ * 安全约束：插件不删除已有文件、不覆盖历史内容；写入只允许
+ * “追加”或“临时文件 + rename 原子写”，避免并发或中断损坏记忆。
+ */
 import { randomUUID } from "node:crypto"
 import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 
+/** 判断异常是否带有指定 errno code（如 ENOENT、EEXIST）。 */
 export function isErrno(error: unknown, code: string): boolean {
   return (
     typeof error === "object" &&
@@ -21,11 +28,15 @@ export async function readFileSafe(path: string): Promise<string | undefined> {
   }
 }
 
+/** 递归创建目录（已存在时不报错）。 */
 export async function ensureDir(dir: string): Promise<void> {
   await mkdir(dir, { recursive: true })
 }
 
-/** `- HH:MM — <单行化 content>`，本地时区。 */
+/**
+ * 格式化单条 daily 条目：`- HH:MM — <单行化 content>`，本地时区。
+ * 多行内容会合并为一行，避免破坏“每条 `- ` 一行”的分块约定。
+ */
 export function formatEntry(now: Date, content: string): string {
   const singleLine = content
     .replace(/\r\n?/g, "\n")

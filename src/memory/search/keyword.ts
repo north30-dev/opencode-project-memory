@@ -1,9 +1,16 @@
+/**
+ * 关键词检索提供者（0.2.0 唯一启用的检索实现）。
+ *
+ * 评分规则：查询按空白分词并去重；标题命中权重 3、正文权重 1；
+ * 多个词全部命中时总分翻倍。同分时较新的 daily 优先，再按路径与行号稳定排序。
+ */
 import type { MemoryChunk, SearchHit, SearchProvider } from "./types.ts"
 
 const HEADING_WEIGHT = 3
 const BODY_WEIGHT = 1
 const DAILY_DATE_HEADING = /^#\s+\d{4}-\d{2}-\d{2}\s*$/
 
+/** 将查询文本转为小写、去重后的关键词列表。 */
 function tokenize(query: string): string[] {
   return [
     ...new Set(
@@ -16,6 +23,7 @@ function tokenize(query: string): string[] {
   ]
 }
 
+/** 统计非重叠子串出现次数（不用正则，避免用户输入中的特殊字符问题）。 */
 function countOccurrences(haystack: string, needle: string): number {
   if (needle === "" || haystack === "") return 0
   let count = 0
@@ -28,6 +36,7 @@ function countOccurrences(haystack: string, needle: string): number {
   }
 }
 
+/** 计算单个分块对查询的得分；0 表示未命中任何关键词。 */
 function scoreChunk(chunk: MemoryChunk, terms: readonly string[]): number {
   const lines = chunk.text.split("\n")
   const heading = chunk.heading?.toLowerCase() ?? ""
@@ -46,6 +55,7 @@ function scoreChunk(chunk: MemoryChunk, terms: readonly string[]): number {
   return terms.length > 1 && allMatched ? base * 2 : base
 }
 
+/** 取命中行及其前后各一行作为片段，并过滤 daily 日期标题行。 */
 function buildSnippet(chunk: MemoryChunk, terms: readonly string[]): string {
   const lines = chunk.text.split("\n")
   const matches = (line: string): boolean => {
@@ -69,6 +79,7 @@ function buildSnippet(chunk: MemoryChunk, terms: readonly string[]): string {
     .trim()
 }
 
+/** 同步版本的关键词检索，供测试与 provider 内部复用。 */
 export function keywordSearch(
   chunks: readonly MemoryChunk[],
   query: string,
@@ -107,6 +118,7 @@ export function keywordSearch(
   }))
 }
 
+/** 符合 SearchProvider 接口的关键词检索器。 */
 export const keywordProvider: SearchProvider = {
   id: "keyword",
   async search(chunks, query, limit) {

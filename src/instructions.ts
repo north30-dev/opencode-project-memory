@@ -1,6 +1,13 @@
+/**
+ * 上下文注入文本与初始化模板。
+ *
+ * 注入内容分为固定规则与 MEMORY.md 正文；除记忆内容外必须保持静态，
+ * 同一会话内逐字节稳定，以保护模型 KV cache（FR-3.7）。
+ */
 export const MEMORY_FILE_HINT = ".opencode/memory/MEMORY.md"
 export const DAILY_DIR_HINT = ".opencode/memory/daily/YYYY-MM-DD.md"
 
+/** `/memory-init` 新建 MEMORY.md 时使用的初始模板；`##` 分段是约定结构。 */
 export const MEMORY_TEMPLATE = `# 项目记忆
 
 > 本文件由 AI 维护，跨会话生效。只记录“仍然成立的”约定、决策与坑。
@@ -36,6 +43,7 @@ const MISSING_MEMORY =
   "（尚无长期记忆。可运行 /memory-init 创建，或直接用 Edit 新建 .opencode/memory/MEMORY.md。）"
 const UNREADABLE_MEMORY = "（读取 MEMORY.md 失败，请检查文件权限或内容。）"
 
+/** MEMORY.md 的读取状态：正常、尚未创建、读取失败。 */
 export type MemoryState = "ok" | "missing" | "error"
 
 /**

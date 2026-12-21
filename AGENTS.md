@@ -38,17 +38,23 @@
 
 非小改动前先读这两份文档。若偏离设计，需在同一次改动中更新 `docs/design.md`（需求变化则更新 `requirements.md`）。
 
+## 代码注释约定
+
+- 源码注释统一使用中文；测试文件不强制加注释。
+- 每个源文件顶部写模块职责与关键约束；导出的类型/接口/函数用 `/** ... */` JSDoc 说明用途、参数或返回语义；复杂分支、竞态处理、文件系统安全约束等关键逻辑加简短行内注释。
+- 注释解释“为什么/约束”，不重复代码字面含义。
+
 ## 命令
 
 ```sh
-npm install                # 本机没有全局 bun；测试通过 npx bun 运行
-npx bun test               # 全部测试
-npx bun test test/paths.test.ts   # 单个文件
+npm install                # 安装依赖
+bun test                   # 全部测试（本机已全局安装 bun；无全局 bun 时用 npx bun test）
+bun test test/paths.test.ts       # 单个文件
 npx tsc --noEmit           # 类型检查（tsconfig 已开 allowImportingTsExtensions）
 npx prettier --check .     # 格式检查；docs/ 在 .prettierignore 中
 ```
 
-`npm test` 调用的是全局 `bun`，本机未安装时会失败；用 `npx bun test`。
+本机已全局安装 Bun（`npm install -g bun`，位于 `~/.local/node/bin/bun`，在 `PATH` 中），`bun test` 与 `npm test` 均可直接使用，`bun run check` 会一次跑完测试、类型检查、格式检查和 GUI bundle 检查。其他机器未安装全局 Bun 时用 `npx bun test`。
 
 ## 已核对的 OpenCode API（运行时 2.6.6；类型包 @opencode/plugin 2.5.1）
 

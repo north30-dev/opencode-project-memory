@@ -1,7 +1,14 @@
+/**
+ * 插件配置项。
+ *
+ * 目前只有 `autoGitignore`：是否在 `/memory-init` 时自动把
+ * `.opencode/memory/` 追加到项目根 `.gitignore`。
+ */
 export interface MemoryOptions {
   readonly autoGitignore: boolean
 }
 
+/** 配置缺省值；所有字段都必须有安全的默认值。 */
 export const DEFAULT_OPTIONS: MemoryOptions = {
   autoGitignore: false,
 }

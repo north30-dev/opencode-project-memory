@@ -1,3 +1,14 @@
+/**
+ * project.memory 插件入口。
+ *
+ * 负责把项目记忆接入 OpenCode 会话：
+ * - 会话创建时写入会话级 instruction（注入 MEMORY.md 与使用规则）；
+ * - `context` hook 为旧会话或加载竞态兜底；
+ * - 注册 `memory_append` / `memory_search` 工具、`/memory-*` 命令与 GUI RPC。
+ *
+ * 注意：入口只做 `import type`，避免把 @opencode/plugin 的传递依赖
+ * 变成用户的运行时安装成本；工作台规则见 AGENTS.md 与 docs/design.md。
+ */
 import type { Plugin } from "@opencode/plugin"
 import { registerConsolidateCommand } from "./commands/consolidate.ts"
 import { registerInitCommand } from "./commands/init.ts"
@@ -16,7 +27,9 @@ import type { MemoryOptions } from "./options.ts"
 import { parseOptions } from "./options.ts"
 import { registerMemoryRpc } from "./rpc.ts"
 
+/** 插件 id 固定不变；用户通过 `-project.memory` 关闭。 */
 const PLUGIN_ID = "project.memory"
+/** 会话 instruction entry 的固定 key，用于判断是否已注入。 */
 const MEMORY_INSTRUCTION_KEY = "project-memory"
 
 const SEARCH_MODES: readonly SearchMode[] = ["keyword", "semantic", "hybrid"]
@@ -24,12 +37,14 @@ const SEARCH_SCOPES: readonly SearchScope[] = ["all", "memory", "daily"]
 const SEARCH_DEFAULT_LIMIT = 10
 const SEARCH_MAX_LIMIT = 50
 
+/** `memory_append` 工具入参的原始形态，运行时逐字段校验。 */
 interface AppendInput {
   readonly target?: unknown
   readonly content?: unknown
   readonly date?: unknown
 }
 
+/** `memory_search` 工具入参的原始形态，运行时逐字段校验。 */
 interface SearchInput {
   readonly query?: unknown
   readonly mode?: unknown
@@ -37,6 +52,7 @@ interface SearchInput {
   readonly limit?: unknown
 }
 
+/** 幂等地为指定会话执行记忆注入（已注入或进行中时复用同一个 Promise）。 */
 type InjectFn = (sessionID: string) => Promise<void>
 
 const plugin = {
@@ -44,6 +60,7 @@ const plugin = {
 
   async setup(ctx: Plugin.Context) {
     const options = parseOptions(ctx.options)
+    // 会话级缓存：路径解析结果、已注入会话集合、进行中的注入任务（防并发重复注入）。
     const pathCache = new Map<string, MemoryPaths>()
     const injected = new Set<string>()
     const pending = new Map<string, Promise<void>>()
@@ -101,6 +118,7 @@ const plugin = {
       }
     })
 
+    // 注册 memory 命名空间下的两个工具：append（仅写 daily）与 search（关键词检索）。
     await ctx.tool.transform((editor) => {
       editor.namespace({ name: "memory", description: "项目记忆（daily 日志追加）" })
       editor.add({
@@ -129,6 +147,7 @@ const plugin = {
         async execute(raw, tool) {
           const input = (raw ?? {}) as AppendInput
 
+          // memory_append 明确只允许追加 daily；长期记忆必须由 AI 用 Edit 审慎修改。
           if (input.target !== "daily") {
             return { content: "拒绝：长期记忆请用 Edit 审慎修改 .opencode/memory/MEMORY.md" }
           }
@@ -228,10 +247,12 @@ const plugin = {
       })
     })
 
+    // 注册 /memory-init、/memory-consolidate、/memory-search 三个命令。
     await registerInitCommand(ctx, options)
     await registerConsolidateCommand(ctx)
     await registerSearchCommand(ctx)
 
+    // 注册 GUI 使用的 RPC；旧版宿主没有 ctx.rpc 时仅降级 GUI，不影响核心功能。
     let rpcRegistration: { dispose: () => Promise<void> } | undefined
     if (typeof ctx.rpc?.register === "function") {
       rpcRegistration = await registerMemoryRpc(ctx, (sessionID) =>
@@ -241,11 +262,13 @@ const plugin = {
       log.warn("当前 OpenCode 版本不支持 ctx.rpc，GUI 与 RPC 检索不可用")
     }
 
+    // 后台订阅会话生命周期事件；插件卸载时通过 abort 停止消费。
     const controller = new AbortController()
     void watchSessions(ctx, controller.signal, pathCache, injected, pending, inject)
 
     log.info(`已加载 (id=${PLUGIN_ID})`)
 
+    // cleanup：停止事件订阅、注销 RPC 并释放所有会话缓存。
     return () => {
       controller.abort()
       if (rpcRegistration) {
@@ -262,6 +285,7 @@ const plugin = {
 
 export default plugin
 
+/** 构建并写入会话级记忆 instruction；无可注入内容时返回 false。 */
 async function injectSessionMemory(
   ctx: Plugin.Context,
   sessionID: string,
@@ -275,6 +299,10 @@ async function injectSessionMemory(
   return true
 }
 
+/**
+ * 读取会话对应项目的 MEMORY.md 并生成注入文本。
+ * MEMORY.md 不存在时用占位提示，读取失败标记 error 状态，均不抛出。
+ */
 async function buildSessionInjection(
   ctx: Plugin.Context,
   sessionID: string,
@@ -297,6 +325,7 @@ async function buildSessionInjection(
   return buildInjection(memoryText, state)
 }
 
+/** 查询会话是否已有本项目写入的 instruction entry（跨请求去重依据）。 */
 async function hasMemoryInstruction(ctx: Plugin.Context, sessionID: string): Promise<boolean> {
   try {
     const entries = await ctx.session.instructions.entry.list({ sessionID })
@@ -307,6 +336,7 @@ async function hasMemoryInstruction(ctx: Plugin.Context, sessionID: string): Pro
   }
 }
 
+/** 写入/覆盖会话级记忆 instruction（固定 key，保证同一会话只有一份）。 */
 async function putMemoryInstruction(
   ctx: Plugin.Context,
   sessionID: string,
@@ -319,6 +349,9 @@ async function putMemoryInstruction(
   })
 }
 
+/**
+ * 带缓存的会话路径解析；解析失败时返回 undefined，由调用方返回友好错误。
+ */
 async function getPaths(
   ctx: Plugin.Context,
   sessionID: string,
@@ -339,6 +372,11 @@ async function getPaths(
   }
 }
 
+/**
+ * 后台消费会话事件：
+ * - `session.created`：触发会话启动注入；
+ * - `session.deleted`：清理该会话的路径/注入状态，避免内存泄漏。
+ */
 async function watchSessions(
   ctx: Plugin.Context,
   signal: AbortSignal,

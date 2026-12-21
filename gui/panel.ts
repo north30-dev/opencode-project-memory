@@ -1,11 +1,13 @@
-// Declarative UI tree for the project-memory panel (three read-only views).
-// CommonJS module: the host loads plugin code as CommonJS.
+// project-memory 面板的声明式 UI 树：长期记忆 / 每日日志 / 搜索 三个只读视图。
+// CommonJS 模块：宿主以 CommonJS 加载插件代码；使用宿主 @opencode/ui 的 ui.* 节点，
+// 不使用 React/Solid，也没有打包步骤。
 
 const guiState = require("./state.ts")
 
 const MODES: readonly GuiSearchMode[] = ["keyword", "semantic", "hybrid"]
 const SCOPES: readonly GuiSearchScope[] = ["all", "memory", "daily"]
 
+/** 面板根节点：标题栏 + 三个标签页 + 当前页内容。 */
 function renderMemoryPanel(
   ui: UiLibrary,
   view: View,
@@ -38,6 +40,7 @@ function renderMemoryPanel(
   ])
 }
 
+/** 顶部标题栏：标题、记忆字符数、项目根（宽面板才显示）与刷新按钮。 */
 function renderHeader(
   ui: UiLibrary,
   view: View,
@@ -90,6 +93,7 @@ function renderHeader(
   ])
 }
 
+/** 主体分流：无数据时优先展示加载/错误态，否则按当前标签页渲染。 */
 function renderBody(
   ui: UiLibrary,
   view: View,
@@ -113,6 +117,7 @@ function renderBody(
   return renderSearch(ui, view, state, actions, i18n, width)
 }
 
+/** 长期记忆视图：渲染 MEMORY.md 全文，空内容时显示占位文案。 */
 function renderMemory(ui: UiLibrary, state: GuiState, i18n: I18nService): UiNode {
   if (state.overview.status === "error") {
     return ui.text(i18n.T("error", { message: state.overview.error }), { color: "status-danger" })
@@ -128,6 +133,10 @@ function renderMemory(ui: UiLibrary, state: GuiState, i18n: I18nService): UiNode
   ])
 }
 
+/**
+ * 每日日志视图：左侧日期列表 + 右侧当天内容。
+ * 窄面板（<500）改为上方换行按钮组，避免压缩内容区。
+ */
 function renderDaily(
   ui: UiLibrary,
   view: View,
@@ -177,6 +186,7 @@ function renderDaily(
   ])
 }
 
+/** 根据 daily 状态渲染日期标题与正文/加载/错误/空提示。 */
 function renderDailyContent(
   ui: UiLibrary,
   view: View,
@@ -200,6 +210,7 @@ function renderDailyContent(
   return [ui.markdown({ source: day.content, size: "small", selectable: true })]
 }
 
+/** 搜索视图：查询输入框、搜索按钮、模式/范围切换与结果区。 */
 function renderSearch(
   ui: UiLibrary,
   view: View,
@@ -261,6 +272,7 @@ function renderSearch(
   ])
 }
 
+/** 搜索结果区：处理 idle/loading/error、降级提示、结果计数与空结果。 */
 function renderSearchResults(
   ui: UiLibrary,
   view: View,
@@ -310,6 +322,7 @@ function renderSearchResults(
   return rows
 }
 
+/** 单条命中卡片：路径、标题徽标、行号范围与关键词高亮片段。 */
 function renderHit(
   ui: UiLibrary,
   hit: GuiSearchHit,
@@ -365,6 +378,7 @@ function renderHit(
   )
 }
 
+/** 通用加载态：旋转指示器 + 本地化加载文案。 */
 function renderLoading(ui: UiLibrary, i18n: I18nService): UiNode {
   return ui.row({ w: "full", minW: 0, shrink: true, gap: 8, align: "center", pad: 8 }, [
     ui.loader({}),
@@ -372,6 +386,7 @@ function renderLoading(ui: UiLibrary, i18n: I18nService): UiNode {
   ])
 }
 
+/** 通用错误态：错误信息 + 重试按钮（重试动作由调用方注入）。 */
 function renderError(
   ui: UiLibrary,
   view: View,

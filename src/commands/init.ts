@@ -1,3 +1,7 @@
+/**
+ * `/memory-init` 命令：幂等创建记忆目录、MEMORY.md 与当天 daily 日志。
+ * 已存在的文件绝不覆盖；是否自动写入 `.gitignore` 由配置 `autoGitignore` 决定。
+ */
 import { appendFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Plugin } from "@opencode/plugin"
@@ -42,6 +46,10 @@ export async function initializeMemory(
   return notes
 }
 
+/**
+ * 检查项目根 `.gitignore` 是否已忽略记忆目录：
+ * 已忽略则返回提示；未忽略且开启 `autoGitignore` 时仅追加一行；否则只给建议。
+ */
 async function ensureGitignore(paths: MemoryPaths, options: MemoryOptions): Promise<string> {
   const gitignore = join(paths.projectRoot, ".gitignore")
   let current: string | undefined
@@ -68,6 +76,7 @@ async function ensureGitignore(paths: MemoryPaths, options: MemoryOptions): Prom
   return "提示：建议把 `.opencode/memory/` 加入 .gitignore，避免记忆被提交"
 }
 
+/** 注册 `/memory-init` 命令；结果通过 synthetic 消息返回，不触发模型。 */
 export async function registerInitCommand(
   ctx: Plugin.Context,
   options: MemoryOptions,

@@ -1,3 +1,10 @@
+/**
+ * GUI 数据 RPC（id: `project-memory`）。
+ *
+ * GUI 只申请 `server-rpc` 能力，所有读数据都经这里回到服务端解析会话路径；
+ * 提供 `overview`（MEMORY.md 全文 + daily 列表）、`readDaily`（某天日志）
+ * 与 `search`（复用共享检索层）。每个输入都携带 `sessionID` 以确定项目作用域。
+ */
 import { stat } from "node:fs/promises"
 import type { Plugin } from "@opencode/plugin"
 import { Rpc } from "@opencode/plugin/rpc"
@@ -12,12 +19,14 @@ import { isErrno, readFileSafe } from "./memory/store.ts"
 const MODES: readonly SearchMode[] = ["keyword", "semantic", "hybrid"]
 const SCOPES: readonly SearchScope[] = ["all", "memory", "daily"]
 
+/** overview 中的单日摘要：日期、条目数与可选文件修改时间（毫秒）。 */
 export interface OverviewDaily {
   readonly date: string
   readonly entries: number
   readonly modified?: number
 }
 
+/** overview 输出：项目根、MEMORY.md 全文及其字符数、按日期倒序的 daily 摘要。 */
 export interface OverviewOutput {
   readonly projectRoot: string
   readonly memory: string
@@ -25,17 +34,23 @@ export interface OverviewOutput {
   readonly daily: readonly OverviewDaily[]
 }
 
+/** readDaily 输出：日期与对应日志全文（文件不存在时为空串）。 */
 export interface ReadDailyOutput {
   readonly date: string
   readonly content: string
 }
 
+/** 构造单字段错误响应 schema，避免各方法重复描述。 */
 const errorSchema = (property: string) => ({
   type: "object",
   properties: { [property]: { type: "string" } },
   required: [property],
 })
 
+/**
+ * RPC 契约定义：输入/输出 JSON Schema + 错误码 + `updated` 事件。
+ * 修改 schema 时需同步 GUI 与测试。
+ */
 export const MemoryRpc = Rpc.define({
   id: "project-memory",
   methods: {
@@ -150,13 +165,19 @@ export const MemoryRpc = Rpc.define({
   },
 })
 
+/** 根据 sessionID 解析项目记忆路径；无法定位时返回 undefined。 */
 export type PathResolver = (sessionID: string) => Promise<MemoryPaths | undefined>
 
+/**
+ * 注册 RPC 并把 handler 绑定到路径解析器。
+ * 返回的句柄在插件 cleanup 时调用 dispose 注销。
+ */
 export async function registerMemoryRpc(
   ctx: Pick<Plugin.Context, "rpc">,
   getPaths: PathResolver,
 ): Promise<{ dispose: () => Promise<void> }> {
   return ctx.rpc.register(MemoryRpc, {
+    // overview：返回当前会话项目的 MEMORY.md 与 daily 摘要列表。
     overview: async (rawInput, context) => {
       const sessionID = readStringField(rawInput, "sessionID")
       if (sessionID === undefined) {
@@ -178,6 +199,7 @@ export async function registerMemoryRpc(
       }
     },
 
+    // readDaily：读取指定日期的 daily 日志；日期校验在 handler 内完成。
     readDaily: async (rawInput, context) => {
       const sessionID = readStringField(rawInput, "sessionID")
       if (sessionID === undefined) {
@@ -209,6 +231,7 @@ export async function registerMemoryRpc(
       }
     },
 
+    // search：按查询词检索记忆，默认 keyword/all，limit 由检索层归一化。
     search: async (rawInput, context) => {
       const sessionID = readStringField(rawInput, "sessionID")
       if (sessionID === undefined) {
@@ -290,13 +313,14 @@ export async function buildOverview(paths: MemoryPaths): Promise<OverviewOutput>
   }
 }
 
+/** 读取必填非空字符串字段；缺失或类型错误返回 undefined。 */
 function readStringField(input: unknown, field: string): string | undefined {
   if (typeof input !== "object" || input === null) return undefined
   const value = (input as Record<string, unknown>)[field]
   return typeof value === "string" && value !== "" ? value : undefined
 }
 
-/** 缺省返回 undefined；值非法返回 "invalid"。 */
+/** 读取可选枚举字段：缺省返回 undefined；值非法返回 "invalid"。 */
 function readEnumField<T extends string>(
   input: unknown,
   field: string,
@@ -311,6 +335,7 @@ function readEnumField<T extends string>(
     : "invalid"
 }
 
+/** 读取可选数字字段：缺省返回 undefined；非有限数字返回 "invalid"。 */
 function readOptionalNumber(input: unknown, field: string): number | undefined | "invalid" {
   if (typeof input !== "object" || input === null) return undefined
   const record = input as Record<string, unknown>
