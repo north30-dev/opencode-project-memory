@@ -25,14 +25,14 @@ function createController(deps: GuiControllerDeps): GuiController {
     setMode(mode) {
       searchSeq++
       state = controllerStateLib.cancelSearchLoading(controllerStateLib.setSearchMode(state, mode))
-      deps.fire()
+      rerunSearchIfQuery()
     },
     setScope(scope) {
       searchSeq++
       state = controllerStateLib.cancelSearchLoading(
         controllerStateLib.setSearchScope(state, scope),
       )
-      deps.fire()
+      rerunSearchIfQuery()
     },
     search() {
       runSearch()
@@ -125,6 +125,15 @@ function createController(deps: GuiControllerDeps): GuiController {
       if (date !== "") loadDaily(sessionID, date, directory)
     }
     deps.fire()
+  }
+
+  // 切换 mode/scope 时：有查询词就立即重新搜索，空查询只更新选择状态。
+  function rerunSearchIfQuery(): void {
+    if (state.session !== "" && deps.queryEditor.Text().trim() !== "") {
+      runSearch()
+    } else {
+      deps.fire()
+    }
   }
 
   function runSearch(): void {

@@ -638,7 +638,10 @@ module.exports = plugin.defineWindow((ctx) => {
 - 三个视图：长期记忆 `ui.markdown`、每日日志列表 + `ui.markdown`、搜索结果列表（路径 + 行号 + 片段）；
 - 不引入 React/Solid/JSX 运行时；需要 JSX 时宿主用 `__rune_jsx` 直接编译 TSX，但 0.2.0 用 `ui.*` 函数即可；
 - i18n：`locales/zh.json`、`locales/en.json`，`I18n.T` 读取；
-- 搜索输入框使用 `ctx.CreateEditor("")`：`queryEditor.Changed.Connect(() => changed.Fire())` 驱动重绘、`queryEditor.Submitted.Connect(() => actions.search())` 回车搜索，`view.Memo` 的 version 必须包含 `queryEditor.Version()`（否则输入不刷新），`ui.field` 带 `key` 且用 `grow: 1, shrink: true`。
+- 搜索输入框使用 `ctx.CreateEditor("")`：`queryEditor.Changed.Connect(() => changed.Fire())` 驱动重绘、`queryEditor.Submitted.Connect(() => actions.search())` 回车搜索，`view.Memo` 的 version 必须包含 `queryEditor.Version()`（否则输入不刷新），`ui.field` 带 `key` 且用 `grow: 1, shrink: true`；
+- 响应式布局基于 `props.width`：根容器与行/列/文本设 `minW: 0, shrink: true`，路径 `truncate`、片段 `wrap`；`width < 500` 时每日日志日期列表改为顶部换行排列、内容区独占宽度，`width < 520` 隐藏头部项目根路径，`width < 360` 搜索按钮只留图标；
+- 搜索结果高亮由 `gui/state.ts` 的 `highlightSegments(snippet, search.query)` 切分（大小写不敏感、长词优先），用 `ui.rich` 渲染（命中片段 `accent` + 粗体）；
+- 切换 `mode`/`scope` 时若输入框有查询词，立即以新条件重新搜索（旧在途响应按 `searchSeq` 丢弃）；输入框为空时只更新选择状态，不发请求。
 
 ---
 

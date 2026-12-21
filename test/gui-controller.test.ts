@@ -168,8 +168,10 @@ describe("gui controller", () => {
     expect(harness.controller.getState().overview.data?.memory).toBe("ok")
   })
 
-  test("搜索进行中切换 mode 会取消 loading，旧响应被丢弃", async () => {
-    const searchDeferred = deferred<RpcResponse>()
+  test("搜索进行中切换 mode 会立即按新模式重搜，旧响应被丢弃", async () => {
+    const first = deferred<RpcResponse>()
+    const second = deferred<RpcResponse>()
+    let searchCount = 0
     const harness = createHarness(async (method) => {
       if (method === "overview") {
         return {
@@ -179,7 +181,10 @@ describe("gui controller", () => {
           },
         }
       }
-      if (method === "search") return searchDeferred.promise
+      if (method === "search") {
+        searchCount++
+        return searchCount === 1 ? first.promise : second.promise
+      }
       return { ok: true, json: { output: {} } }
     })
 
@@ -190,10 +195,18 @@ describe("gui controller", () => {
     expect(harness.controller.getState().search.status).toBe("loading")
 
     harness.controller.actions.setMode("semantic")
-    expect(harness.controller.getState().search.status).toBe("idle")
     expect(harness.controller.getState().search.mode).toBe("semantic")
+    expect(harness.controller.getState().search.status).toBe("loading")
+    const searchCalls = harness.calls.filter((call) => call.method === "search")
+    expect(searchCalls).toHaveLength(2)
+    expect(searchCalls[1]?.input).toMatchObject({
+      sessionID: "s1",
+      query: "deploy",
+      mode: "semantic",
+      scope: "all",
+    })
 
-    searchDeferred.resolve({
+    first.resolve({
       ok: true,
       json: {
         output: {
@@ -202,7 +215,7 @@ describe("gui controller", () => {
           hits: [
             {
               path: "/repo/MEMORY.md",
-              chunkID: "c1",
+              chunkID: "old",
               source: "keyword",
               score: 1,
               lines: [1, 1],
@@ -213,12 +226,38 @@ describe("gui controller", () => {
       },
     })
     await harness.flush()
-    expect(harness.controller.getState().search.status).toBe("idle")
+    expect(harness.controller.getState().search.status).toBe("loading")
     expect(harness.controller.getState().search.hits).toEqual([])
+
+    second.resolve({
+      ok: true,
+      json: {
+        output: {
+          mode: "keyword",
+          degraded: true,
+          hits: [
+            {
+              path: "/repo/MEMORY.md",
+              chunkID: "new",
+              source: "keyword",
+              score: 2,
+              lines: [2, 2],
+              snippet: "new result",
+            },
+          ],
+        },
+      },
+    })
+    await harness.flush()
+    expect(harness.controller.getState().search.status).toBe("ready")
+    expect(harness.controller.getState().search.degraded).toBe(true)
+    expect(harness.controller.getState().search.hits[0]?.chunkID).toBe("new")
   })
 
-  test("搜索进行中切换 scope 同样不会卡在 loading", async () => {
-    const searchDeferred = deferred<RpcResponse>()
+  test("搜索进行中切换 scope 会立即按新范围重搜", async () => {
+    const first = deferred<RpcResponse>()
+    const second = deferred<RpcResponse>()
+    let searchCount = 0
     const harness = createHarness(async (method) => {
       if (method === "overview") {
         return {
@@ -228,7 +267,10 @@ describe("gui controller", () => {
           },
         }
       }
-      if (method === "search") return searchDeferred.promise
+      if (method === "search") {
+        searchCount++
+        return searchCount === 1 ? first.promise : second.promise
+      }
       return { ok: true, json: { output: {} } }
     })
 
@@ -237,13 +279,46 @@ describe("gui controller", () => {
     harness.setQuery("deploy")
     harness.controller.actions.search()
     harness.controller.actions.setScope("daily")
-    expect(harness.controller.getState().search.status).toBe("idle")
-    expect(harness.controller.getState().search.scope).toBe("daily")
 
-    searchDeferred.resolve({ ok: false, status: 500, text: "late error" })
+    const searchCalls = harness.calls.filter((call) => call.method === "search")
+    expect(searchCalls).toHaveLength(2)
+    expect(searchCalls[1]?.input).toMatchObject({ query: "deploy", scope: "daily" })
+    expect(harness.controller.getState().search.scope).toBe("daily")
+    expect(harness.controller.getState().search.status).toBe("loading")
+
+    first.resolve({ ok: false, status: 500, text: "late error" })
     await harness.flush()
-    expect(harness.controller.getState().search.status).toBe("idle")
+    expect(harness.controller.getState().search.status).toBe("loading")
+
+    second.resolve({ ok: true, json: { output: { mode: "keyword", degraded: false, hits: [] } } })
+    await harness.flush()
+    expect(harness.controller.getState().search.status).toBe("ready")
     expect(harness.controller.getState().search.error).toBe("")
+  })
+
+  test("空查询切换 mode/scope 只更新选择，不自动发起搜索", async () => {
+    const harness = createHarness(async (method) => {
+      if (method === "overview") {
+        return {
+          ok: true,
+          json: {
+            output: { projectRoot: "/repo", memory: "", memoryChars: 0, daily: [] },
+          },
+        }
+      }
+      return { ok: true, json: { output: {} } }
+    })
+
+    harness.controller.render("s1", "/repo")
+    await harness.flush()
+    harness.controller.actions.setMode("semantic")
+    harness.controller.actions.setScope("daily")
+    await harness.flush()
+
+    expect(harness.controller.getState().search.mode).toBe("semantic")
+    expect(harness.controller.getState().search.scope).toBe("daily")
+    expect(harness.controller.getState().search.status).toBe("idle")
+    expect(harness.calls.filter((call) => call.method === "search")).toHaveLength(0)
   })
 
   test("RPC 调用携带当前面板的 directory 作用域，并在切换会话时更新", async () => {

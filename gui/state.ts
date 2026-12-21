@@ -234,6 +234,48 @@ function hitTitle(hit: GuiSearchHit): string {
   return ""
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+interface GuiHighlightSegment {
+  text: string
+  match: boolean
+}
+
+/** 把 snippet 按查询词切成高亮片段（大小写不敏感，长词优先）。 */
+function highlightSegments(text: string, query: string): GuiHighlightSegment[] {
+  const terms = [
+    ...new Set(
+      query
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((term) => term !== ""),
+    ),
+  ]
+  if (text === "" || terms.length === 0) return [{ text, match: false }]
+
+  const pattern = new RegExp(
+    terms
+      .sort((a, b) => b.length - a.length)
+      .map(escapeRegExp)
+      .join("|"),
+    "gi",
+  )
+  const segments: GuiHighlightSegment[] = []
+  let last = 0
+  for (const match of text.matchAll(pattern)) {
+    const index = match.index
+    if (index === undefined || match[0] === "") continue
+    if (index > last) segments.push({ text: text.slice(last, index), match: false })
+    segments.push({ text: match[0], match: true })
+    last = index + match[0].length
+  }
+  if (last < text.length) segments.push({ text: text.slice(last), match: false })
+  if (segments.length === 0) segments.push({ text, match: false })
+  return segments
+}
+
 module.exports = {
   initialState,
   switchSession,
@@ -255,4 +297,5 @@ module.exports = {
   rpcOutput,
   formatLines,
   hitTitle,
+  highlightSegments,
 }

@@ -14,9 +14,9 @@ function renderMemoryPanel(
   actions: GuiPanelActions,
   i18n: I18nService,
 ): UiNode {
-  void props
-  return ui.col({ w: "full", h: "full", pad: 16, gap: 12 }, [
-    renderHeader(ui, view, state, actions, i18n),
+  const width = Math.max(240, props.width)
+  return ui.col({ w: "full", h: "full", minW: 0, shrink: true, pad: 16, gap: 12 }, [
+    renderHeader(ui, view, state, actions, i18n, width),
     ui.tabs({
       items: [
         { id: "memory", label: i18n.T("tab.memory") },
@@ -34,7 +34,7 @@ function renderMemoryPanel(
         }
       }),
     }),
-    renderBody(ui, view, state, actions, i18n),
+    renderBody(ui, view, state, actions, i18n, width),
   ])
 }
 
@@ -44,27 +44,38 @@ function renderHeader(
   state: GuiState,
   actions: GuiPanelActions,
   i18n: I18nService,
+  width: number,
 ): UiNode {
   const overview = state.overview.data
-  return ui.row({ w: "full", align: "center", gap: 8 }, [
-    ui.text(i18n.T("title"), { size: 15, weight: "semibold", color: "text-strong" }),
+  const showRoot = width >= 520
+  return ui.row({ w: "full", minW: 0, shrink: true, align: "center", gap: 8 }, [
+    ui.text(i18n.T("title"), {
+      size: 15,
+      weight: "semibold",
+      color: "text-strong",
+      noWrap: true,
+      shrink: true,
+    }),
     ...(overview
       ? [
           ui.text(i18n.T("memory.chars", { count: overview.memoryChars }), {
             size: 12,
             color: "text-weak",
+            noWrap: true,
+            shrink: true,
           }),
         ]
       : []),
     ui.spacer({ grow: 1 }),
-    ...(overview
+    ...(overview && showRoot
       ? [
           ui.text(overview.projectRoot, {
             size: 11,
             mono: true,
             color: "text-weaker",
             truncate: true,
-            maxW: 320,
+            shrink: true,
+            maxW: Math.max(120, width - 300),
           }),
         ]
       : []),
@@ -85,6 +96,7 @@ function renderBody(
   state: GuiState,
   actions: GuiPanelActions,
   i18n: I18nService,
+  width: number,
 ): UiNode {
   if (state.overview.status === "error" && !state.overview.data) {
     return renderError(ui, view, state.overview.error, () => actions.refresh(), i18n)
@@ -97,8 +109,8 @@ function renderBody(
   }
 
   if (state.tab === "memory") return renderMemory(ui, state, i18n)
-  if (state.tab === "daily") return renderDaily(ui, view, state, actions, i18n)
-  return renderSearch(ui, view, state, actions, i18n)
+  if (state.tab === "daily") return renderDaily(ui, view, state, actions, i18n, width)
+  return renderSearch(ui, view, state, actions, i18n, width)
 }
 
 function renderMemory(ui: UiLibrary, state: GuiState, i18n: I18nService): UiNode {
@@ -111,7 +123,7 @@ function renderMemory(ui: UiLibrary, state: GuiState, i18n: I18nService): UiNode
       ui.text(i18n.T("memory.empty"), { color: "text-weak" }),
     ])
   }
-  return ui.col({ w: "full", grow: 1, scrollY: true, pad: 4 }, [
+  return ui.col({ w: "full", grow: 1, minW: 0, shrink: true, scrollY: true, pad: 4 }, [
     ui.markdown({ source: overview.memory, size: "normal", selectable: true }),
   ])
 }
@@ -122,6 +134,7 @@ function renderDaily(
   state: GuiState,
   actions: GuiPanelActions,
   i18n: I18nService,
+  width: number,
 ): UiNode {
   const daily = state.overview.data?.daily ?? []
   if (daily.length === 0) {
@@ -130,25 +143,38 @@ function renderDaily(
     ])
   }
 
-  const list = ui.col({ w: 190, h: "full", gap: 4, scrollY: true, pr: 8 }, [
-    ...daily.map((item) =>
-      ui.button({
-        key: item.date,
-        w: "full",
-        text: `${item.date} · ${i18n.T("daily.entries", { count: item.entries })}`,
-        variant: item.date === state.daily.date ? "neutral" : "ghost",
-        size: "small",
-        onPress: view.Handler(() => actions.selectDate(item.date)),
-      }),
-    ),
-  ])
+  const buttons = daily.map((item) =>
+    ui.button({
+      key: item.date,
+      w: width < 500 ? undefined : "full",
+      text: `${item.date} · ${i18n.T("daily.entries", { count: item.entries })}`,
+      variant: item.date === state.daily.date ? "neutral" : "ghost",
+      size: "small",
+      onPress: view.Handler(() => actions.selectDate(item.date)),
+    }),
+  )
 
-  const content = ui.col({ grow: 1, h: "full", gap: 8, scrollY: true }, [
-    ui.text(state.daily.date, { size: 14, weight: "semibold", color: "text-strong" }),
+  const content = ui.col({ grow: 1, minW: 0, shrink: true, h: "full", gap: 8, scrollY: true }, [
+    ui.text(state.daily.date, {
+      size: 14,
+      weight: "semibold",
+      color: "text-strong",
+      noWrap: true,
+    }),
     ...renderDailyContent(ui, view, state, actions, i18n),
   ])
 
-  return ui.row({ w: "full", grow: 1, gap: 12 }, [list, content])
+  if (width < 500) {
+    return ui.col({ w: "full", grow: 1, minW: 0, shrink: true, gap: 10 }, [
+      ui.row({ w: "full", minW: 0, shrink: true, gap: 6, wrap: true }, buttons),
+      content,
+    ])
+  }
+
+  return ui.row({ w: "full", grow: 1, minW: 0, shrink: true, gap: 12 }, [
+    ui.col({ w: 190, h: "full", minW: 0, shrink: true, gap: 4, scrollY: true, pr: 8 }, buttons),
+    content,
+  ])
 }
 
 function renderDailyContent(
@@ -160,7 +186,7 @@ function renderDailyContent(
 ): UiNode[] {
   const day = state.daily
   if (day.date === "") {
-    return [ui.text(i18n.T("daily.selectHint"), { color: "text-weak" })]
+    return [ui.text(i18n.T("daily.selectHint"), { color: "text-weak", wrap: true })]
   }
   if (day.status === "error") {
     return [renderError(ui, view, day.error, () => actions.selectDate(day.date), i18n)]
@@ -180,12 +206,13 @@ function renderSearch(
   state: GuiState,
   actions: GuiPanelActions,
   i18n: I18nService,
+  width: number,
 ): UiNode {
   const search = state.search
   const running = search.status === "loading"
 
-  return ui.col({ w: "full", grow: 1, gap: 10 }, [
-    ui.row({ w: "full", gap: 8, align: "center" }, [
+  return ui.col({ w: "full", grow: 1, minW: 0, shrink: true, gap: 10 }, [
+    ui.row({ w: "full", minW: 0, shrink: true, gap: 8, align: "center" }, [
       ui.field({
         key: "memory-search",
         editor: actions.queryEditor,
@@ -196,30 +223,33 @@ function renderSearch(
         shrink: true,
       }),
       ui.button({
-        text: i18n.T("search.run"),
+        text: width < 360 ? undefined : i18n.T("search.run"),
+        label: i18n.T("search.run"),
         icon: "magnifying-glass",
         variant: "primary",
         loading: running,
         onPress: view.Handler(() => actions.search()),
       }),
     ]),
-    ui.row({ w: "full", gap: 12, align: "center", wrap: true }, [
-      ui.text(i18n.T("search.mode"), { size: 12, color: "text-weak" }),
+    ui.row({ w: "full", minW: 0, shrink: true, gap: 12, align: "center", wrap: true }, [
+      ui.text(i18n.T("search.mode"), { size: 12, color: "text-weak", noWrap: true }),
       ui.segmented({
         items: MODES.map((mode) => ({ id: mode, label: i18n.T(`search.mode.${mode}`) })),
         value: search.mode,
         showLabels: true,
+        shrink: true,
         onChange: view.Handler((event) => {
           if (event.value === "keyword" || event.value === "semantic" || event.value === "hybrid") {
             actions.setMode(event.value)
           }
         }),
       }),
-      ui.text(i18n.T("search.scope"), { size: 12, color: "text-weak" }),
+      ui.text(i18n.T("search.scope"), { size: 12, color: "text-weak", noWrap: true }),
       ui.segmented({
         items: SCOPES.map((scope) => ({ id: scope, label: i18n.T(`search.scope.${scope}`) })),
         value: search.scope,
         showLabels: true,
+        shrink: true,
         onChange: view.Handler((event) => {
           if (event.value === "all" || event.value === "memory" || event.value === "daily") {
             actions.setScope(event.value)
@@ -227,7 +257,7 @@ function renderSearch(
         }),
       }),
     ]),
-    ...renderSearchResults(ui, view, state, actions, i18n),
+    ...renderSearchResults(ui, view, state, actions, i18n, width),
   ])
 }
 
@@ -237,6 +267,7 @@ function renderSearchResults(
   state: GuiState,
   actions: GuiPanelActions,
   i18n: I18nService,
+  width: number,
 ): UiNode[] {
   const search = state.search
   if (search.status === "idle") return []
@@ -248,8 +279,13 @@ function renderSearchResults(
   const rows: UiNode[] = []
   if (search.degraded) {
     rows.push(
-      ui.row({ w: "full", pad: 8, radius: 6, fill: "status-warning-bg" }, [
-        ui.text(i18n.T("search.degraded"), { size: 12, color: "status-warning" }),
+      ui.row({ w: "full", minW: 0, shrink: true, pad: 8, radius: 6, fill: "status-warning-bg" }, [
+        ui.text(i18n.T("search.degraded"), {
+          size: 12,
+          color: "status-warning",
+          wrap: true,
+          shrink: true,
+        }),
       ]),
     )
   }
@@ -267,35 +303,70 @@ function renderSearchResults(
   }
 
   rows.push(
-    ui.col({ w: "full", grow: 1, gap: 8, scrollY: true }, [
-      ...search.hits.map((hit) => renderHit(ui, hit, i18n)),
+    ui.col({ w: "full", grow: 1, minW: 0, shrink: true, gap: 8, scrollY: true }, [
+      ...search.hits.map((hit) => renderHit(ui, hit, search.query, width, i18n)),
     ]),
   )
   return rows
 }
 
-function renderHit(ui: UiLibrary, hit: GuiSearchHit, i18n: I18nService): UiNode {
+function renderHit(
+  ui: UiLibrary,
+  hit: GuiSearchHit,
+  query: string,
+  width: number,
+  i18n: I18nService,
+): UiNode {
   void i18n
   const title = guiState.hitTitle(hit)
   const lines = guiState.formatLines(hit.lines)
-  return ui.col({ key: hit.chunkID, w: "full", pad: 8, gap: 4, radius: 6, border: "border-weak" }, [
-    ui.row({ w: "full", gap: 8, align: "center" }, [
-      ui.text(hit.path, {
-        size: 11,
+  const segments = guiState.highlightSegments(hit.snippet, query)
+  const richItems = segments.map((segment: { text: string; match: boolean }) =>
+    segment.match ? { text: segment.text, bold: true, color: "accent" as const } : segment.text,
+  )
+
+  return ui.col(
+    {
+      key: hit.chunkID,
+      w: "full",
+      minW: 0,
+      shrink: true,
+      pad: 8,
+      gap: 4,
+      radius: 6,
+      border: "border-weak",
+    },
+    [
+      ui.row({ w: "full", minW: 0, shrink: true, gap: 6, align: "center" }, [
+        ui.text(hit.path, {
+          size: 11,
+          mono: true,
+          color: "text-weak",
+          truncate: true,
+          grow: 1,
+          shrink: true,
+        }),
+        ...(title && width >= 320
+          ? [ui.badge({ text: title, variant: "subtle", shrink: true })]
+          : []),
+        ...(lines
+          ? [ui.text(lines, { size: 11, mono: true, color: "text-weaker", noWrap: true })]
+          : []),
+      ]),
+      ui.rich(richItems, {
+        size: 12,
         mono: true,
-        color: "text-weak",
-        truncate: true,
-        grow: 1,
+        selectable: true,
+        wrap: true,
+        shrink: true,
+        color: "text-base",
       }),
-      ...(title ? [ui.badge({ text: title, variant: "subtle" })] : []),
-      ...(lines ? [ui.text(lines, { size: 11, mono: true, color: "text-weaker" })] : []),
-    ]),
-    ui.text(hit.snippet, { size: 12, mono: true, selectable: true, color: "text-base" }),
-  ])
+    ],
+  )
 }
 
 function renderLoading(ui: UiLibrary, i18n: I18nService): UiNode {
-  return ui.row({ w: "full", gap: 8, align: "center", pad: 8 }, [
+  return ui.row({ w: "full", minW: 0, shrink: true, gap: 8, align: "center", pad: 8 }, [
     ui.loader({}),
     ui.text(i18n.T("loading"), { color: "text-weak" }),
   ])
@@ -308,8 +379,12 @@ function renderError(
   retry: () => void,
   i18n: I18nService,
 ): UiNode {
-  return ui.col({ w: "full", gap: 8, pad: 8 }, [
-    ui.text(i18n.T("error", { message }), { color: "status-danger" }),
+  return ui.col({ w: "full", minW: 0, shrink: true, gap: 8, pad: 8 }, [
+    ui.text(i18n.T("error", { message }), {
+      color: "status-danger",
+      wrap: true,
+      shrink: true,
+    }),
     ui.button({
       text: i18n.T("retry"),
       icon: "refresh",

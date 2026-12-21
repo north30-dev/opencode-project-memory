@@ -75,6 +75,7 @@ interface StateModule {
   rpcOutput(response: unknown): unknown
   formatLines(lines: readonly number[] | undefined): string
   hitTitle(hit: SearchHit): string
+  highlightSegments(text: string, query: string): Array<{ text: string; match: boolean }>
 }
 
 const state = require("../gui/state.ts") as StateModule
@@ -290,5 +291,28 @@ describe("gui state", () => {
         date: "2026-12-15",
       }),
     ).toBe("2026-12-15")
+  })
+
+  test("highlightSegments 按查询词高亮并保留原始大小写", () => {
+    expect(state.highlightSegments("- 10:00 — Deploy 成功", "deploy 成功")).toEqual([
+      { text: "- 10:00 — ", match: false },
+      { text: "Deploy", match: true },
+      { text: " ", match: false },
+      { text: "成功", match: true },
+    ])
+    expect(state.highlightSegments("deploy ploy", "deploy ploy")).toEqual([
+      { text: "deploy", match: true },
+      { text: " ", match: false },
+      { text: "ploy", match: true },
+    ])
+    expect(state.highlightSegments("plain", "")).toEqual([{ text: "plain", match: false }])
+    expect(state.highlightSegments("", "deploy")).toEqual([{ text: "", match: false }])
+    expect(state.highlightSegments("nomatch", "deploy")).toEqual([
+      { text: "nomatch", match: false },
+    ])
+    expect(state.highlightSegments("a.b cd", "a.b")).toEqual([
+      { text: "a.b", match: true },
+      { text: " cd", match: false },
+    ])
   })
 })
