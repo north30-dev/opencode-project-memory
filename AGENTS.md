@@ -16,7 +16,7 @@
 
 ## 开发计划
 
-0.1.0 已具备发布条件但尚未发布；0.2.0（Desktop GUI + 关键词检索）需求与设计已写入 `docs/requirements.md` v1.3 / `docs/design.md` v1.3。后续开发顺序：
+0.1.0 已具备发布条件但尚未发布；0.2.0（Desktop GUI + 关键词检索）需求与设计已写入 `docs/requirements.md` v1.4 / `docs/design.md` v1.4。后续开发顺序：
 
 1. **Desktop GUI 部分（已完成）**：`gui/plugin.toml` + `gui/init.ts`，`package.json` 的 `./gui-experimental` 与 `./rpc` 导出，面板/命令/入口均已就绪。
 2. **GUI 与检索并行在 0.2.0 落地（已完成 M5/M6/M6.5）**：服务端 `rpc.ts` + 搜索抽象/分块/关键词实现，只读 GUI 面板与 TUI 面板（长期记忆/日志/搜索）；`/memory-search` 走 RPC `searchRequested` 事件桥接。
@@ -73,7 +73,7 @@ node scripts/check-gui-bundle.mjs      # GUI bundle 限制检查
 - `ctx.command.transform(editor => editor.add({ name, description, execute }))`，命令名不带 `/`；现有 `/memory-init`、`/memory-consolidate`、`/memory-search`。
 - 命令结果用 `ctx.session.synthetic(...)`（OpenCode 2.6.6 默认 `resume: true` 会唤醒 agent；`resume: false` 只入 inbox、不即时显示）；需要模型动手时用 `ctx.session.prompt(...)`。`/memory-init`、`/memory-consolidate` 仍按此方式；**`/memory-search` 已改为 RPC `searchRequested` 事件桥接，不再调用 `synthetic`/`prompt`**，由 TUI/Desktop 订阅并打开面板调用 `search` RPC。
 - RPC 事件：服务端 `ctx.rpc.register` 返回的 `registration.events.emit(name, data)`；事件名线上类型 `rpc.project-memory.<name>`；事件数据必须是 object，不用 `pattern`/`oneOf`；事件只对在线订阅者投递、不重放。
-- TUI：`context.client.rpc(MemoryRpc)` 的 `.search(input, { location: { directory } })` 返回已解包 output，错误抛 `{ type, message }`；`.events.on("searchRequested", cb)` 返回取消函数；`context.ui.slot({ append: "session.panel", render: (panel) => <Show when={panel.name === ...}>... })`、`context.ui.panel.open(name, { presentation: "panel" })`、`context.ui.router.current()`、`context.data.session.get(id)`、`context.keymap.layer(...)`（需 `mode: "global"` 才能在输入框聚焦时接管 Tab/方向键）、`context.theme` 均在 `@opencode/plugin/tui` 2.6.6 类型中；OpenTUI `<input>`（`value`/`focused`/`onInput`/`onSubmit`）已在隔离 `--standalone` TUI 实测可用（`/memory-search` 空参数打开搜索框、Tab/←→ 选项、输入搜索）。
+- TUI：`context.client.rpc(MemoryRpc)` 的 `.search(input, { location: { directory } })` 返回已解包 output，错误抛 `{ type, message }`；`.events.on("searchRequested", cb)` 返回取消函数；`context.ui.slot({ append: "session.panel", render: (panel) => <Show when={panel.name === ...}>... })`、`context.ui.panel.open(name, { presentation: "panel" })`、`context.ui.router.current()`、`context.data.session.get(id)`、`context.keymap.layer(...)`（需 `mode: "global"` 才能在输入框聚焦时接管 Tab/方向键，并用 `enabled: () => panel.focused` 限制在面板聚焦时生效）、`context.theme` 均在 `@opencode/plugin/tui` 2.6.6 类型中；OpenTUI `<input>`（`value`/`focused`/`onInput`/`onSubmit`）已在隔离 `--standalone` TUI 实测可用（`/memory-search` 空参数打开搜索框、Tab/←→ 选项、输入搜索）。
 - Desktop 事件：`ctx.GetService("Server").OnEvent("rpc.project-memory.searchRequested").Connect((event) => ...)`，`event` 含 `type/data/directory/serverId`，默认只收当前活动 server 事件，连接随窗口半区停止自动结束；`Layout.OpenPanel("main", { sessionId })` 可打开指定会话的面板。
 - `ctx.event.subscribe({ types, signal })` 返回 `AsyncIterable`，需后台消费并在 cleanup 中 abort。
 - `ctx` 没有 `log`；统一走 `src/log.ts`，`OPENCODE_PROJECT_MEMORY_DEBUG=1` 打开 debug。

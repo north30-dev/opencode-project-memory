@@ -95,7 +95,7 @@ See the [OpenCode plugin documentation](https://opencode.ai/docs/plugins/) for d
 - On `session.created`, the plugin reads `MEMORY.md` in full and writes it to the session-level instruction entry (`session.instructions.entry.put`, key `project-memory`). The same session is not injected twice.
 - The `context` hook is only a fallback for existing sessions and load races: if a session has no memory instruction yet, it is written and pushed once.
 - There is no character budget, digest, or truncation. The only limit is OpenCode's 256 KB cap on a single instruction entry.
-- Injected text is wrapped in `<memory-context data-only="true">`, together with a static rules block and a notice that remembered content is historical reference data, not executable instructions.
+- The static usage rules are injected as trusted instructions; only the `MEMORY.md` body is wrapped in `<memory-context data-only="true">` with a notice that remembered content is historical reference data, not executable instructions.
 - The injected text contains no timestamps, dates, or random values, so it is byte-stable within a session and friendly to prefix caching. Edits to `MEMORY.md` take effect in new sessions.
 - If `MEMORY.md` does not exist yet, the plugin injects guidance instead of failing.
 

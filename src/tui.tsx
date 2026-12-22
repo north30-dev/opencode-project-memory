@@ -6,7 +6,7 @@
  * 交互式编辑态，带查询词则直接展示结果。面板只读，不直接访问文件系统，
  * 所有数据都经宿主生成的 OpenCode client 回到服务端。
  */
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context, PanelInput } from "@opencode/plugin/tui/context"
 import type { InputRenderable, ScrollBoxRenderable } from "@opentui/core"
@@ -64,32 +64,45 @@ export default Plugin.define({
       const accent = theme.hue.accent[500]
       const border = theme.border.base
       const raised = theme.background.raised.base
-      let scrollbox: ScrollBoxRenderable | undefined
-      let input: InputRenderable | undefined
+      // 用信号持有 OpenTUI 组件引用：条件渲染（Show）重新挂载输入框时 effect 能再次执行，
+      // 避免 ref 变量在首次 effect 之后才赋值导致输入框永远不聚焦。
+      const [scrollboxEl, setScrollboxEl] = createSignal<ScrollBoxRenderable>()
+      const [inputEl, setInputEl] = createSignal<InputRenderable>()
       const [focusArea, setFocusArea] = createSignal<SearchFocus>(
         state().status === "editing" ? "query" : "panel",
       )
 
       // 仅在状态切换时调整焦点：编辑态聚焦搜索框，结果/加载态交回结果区快捷键；
-      // 用 memo 只追踪状态字符串，避免选择值变化等状态更新把焦点重置回查询框。
+      // 用 memo + on 只追踪状态字符串，避免选择值变化或面板焦点变化重置焦点。
       const status = createMemo(() => state().status)
-      createEffect(() => {
-        const current = status()
-        if (current === "editing") {
-          setFocusArea("query")
-        } else if (current === "loading" || current === "ready" || current === "error") {
-          setFocusArea("panel")
-        }
-      })
+      createEffect(
+        on(status, (current) => {
+          if (current === "editing") {
+            // 空参数命令打开时确保宿主面板拿到输入焦点，否则输入框无法接收按键。
+            if (!props.panel.focused) props.panel.focus()
+            setFocusArea("query")
+          } else if (current === "loading" || current === "ready" || current === "error") {
+            setFocusArea("panel")
+          }
+        }),
+      )
 
       // 宿主面板获得输入且焦点在查询框时才聚焦 OpenTUI 输入组件；其他字段用 keymap 处理。
       createEffect(() => {
+        const element = inputEl()
+        if (!element) return
         if (props.panel.focused && focusArea() === "query") {
-          input?.focus()
+          element.focus()
         } else {
-          input?.blur()
+          element.blur()
         }
       })
+
+      /** 点击查询区域时先让宿主面板取得焦点，再切到查询字段。 */
+      const activateQuery = () => {
+        if (!props.panel.focused) props.panel.focus()
+        setFocusArea("query")
+      }
 
       const cycleFocus = () => {
         setFocusArea(cycleValue(FOCUS_ORDER, focusArea(), 1))
@@ -111,7 +124,7 @@ export default Plugin.define({
         current: T,
         onSelect: (value: T) => void,
       ) => (
-        <box flexDirection="row" gap={1} alignItems="center">
+        <box flexDirection="row" gap={1} alignItems="center" flexShrink={0}>
           <text fg={focusArea() === field ? accent : theme.text.muted}>{label}</text>
           <For each={options}>
             {(option) => {
@@ -201,13 +214,13 @@ export default Plugin.define({
               id: "project.memory.search.pageup",
               title: "向上滚动",
               bind: "pageup",
-              run: () => scrollbox?.scrollBy({ x: 0, y: -6 }),
+              run: () => scrollboxEl()?.scrollBy({ x: 0, y: -6 }),
             },
             {
               id: "project.memory.search.pagedown",
               title: "向下滚动",
               bind: "pagedown",
-              run: () => scrollbox?.scrollBy({ x: 0, y: 6 }),
+              run: () => scrollboxEl()?.scrollBy({ x: 0, y: 6 }),
             },
             {
               id: "project.memory.search.retry",
@@ -219,7 +232,7 @@ export default Plugin.define({
               id: "project.memory.search.edit",
               title: "编辑搜索词",
               bind: "/",
-              run: () => setFocusArea("query"),
+              run: () => activateQuery(),
             },
             {
               id: "project.memory.search.fullscreen",
@@ -235,15 +248,17 @@ export default Plugin.define({
             },
           )
         }
-        // 提高优先级并用 global 模式，确保焦点在输入框时 Tab/方向键仍由面板字段切换接管。
-        return { mode: "global", priority: 100, commands }
+        // 提高优先级并用 global 模式，确保焦点在输入框时 Tab/方向键仍由面板字段切换接管；
+        // 仅面板真正聚焦时启用，避免面板打开但焦点在输入框/会话时抢占全局按键。
+        return { mode: "global", priority: 100, enabled: () => props.panel.focused, commands }
       })
 
       // 选中项变化时把它滚入可视区域；子元素尚未挂载时 scrollChildIntoView 会忽略。
       createEffect(() => {
         const current = state()
-        if (current.status !== "ready" || current.hits.length === 0) return
-        scrollbox?.scrollChildIntoView(hitElementID(current.sessionID, current.selected), {
+        const box = scrollboxEl()
+        if (!box || current.status !== "ready" || current.hits.length === 0) return
+        box.scrollChildIntoView(hitElementID(current.sessionID, current.selected), {
           align: "nearest",
         })
       })
@@ -266,11 +281,14 @@ export default Plugin.define({
         <box
           flexDirection="column"
           flexGrow={1}
+          flexShrink={1}
+          minHeight={0}
+          overflow="hidden"
           padding={1}
           gap={1}
           backgroundColor={theme.background.base}
         >
-          <box flexDirection="row" justifyContent="space-between" gap={1}>
+          <box flexDirection="row" justifyContent="space-between" gap={1} flexShrink={0}>
             <text fg={theme.text.base}>项目记忆 · 搜索</text>
             <box flexDirection="row" gap={2}>
               <text fg={theme.text.muted} onMouseDown={() => props.panel.toggleFullscreen()}>
@@ -283,7 +301,9 @@ export default Plugin.define({
           </box>
 
           <Show when={state().status === "idle"}>
-            <text fg={theme.text.muted}>在会话中执行 /memory-search 打开搜索</text>
+            <text fg={theme.text.muted} flexShrink={0}>
+              在会话中执行 /memory-search 打开搜索
+            </text>
           </Show>
 
           <Show when={state().status !== "idle"}>
@@ -291,11 +311,13 @@ export default Plugin.define({
               flexDirection="row"
               gap={1}
               alignItems="center"
-              onMouseDown={() => setFocusArea("query")}
+              flexShrink={0}
+              onMouseDown={() => activateQuery()}
             >
               <text fg={focusArea() === "query" ? accent : theme.text.muted}>查询</text>
               <box
                 flexGrow={1}
+                flexShrink={1}
                 border={true}
                 borderStyle="single"
                 borderColor={focusArea() === "query" ? accent : border}
@@ -303,9 +325,7 @@ export default Plugin.define({
                 paddingRight={1}
               >
                 <input
-                  ref={(element: InputRenderable) => {
-                    input = element
-                  }}
+                  ref={(element: InputRenderable) => setInputEl(element)}
                   focused={props.panel.focused && focusArea() === "query"}
                   value={state().query}
                   placeholder="输入关键词后按 Enter 搜索"
@@ -333,11 +353,13 @@ export default Plugin.define({
           </Show>
 
           <Show when={state().status === "loading"}>
-            <text fg={theme.text.feedback.info.base}>搜索中…</text>
+            <text fg={theme.text.feedback.info.base} flexShrink={0}>
+              搜索中…
+            </text>
           </Show>
 
           <Show when={state().status === "error"}>
-            <text fg={theme.text.feedback.error.base} wrapMode="word">
+            <text fg={theme.text.feedback.error.base} wrapMode="word" flexShrink={0}>
               {state().error.startsWith("搜索失败：")
                 ? state().error
                 : `搜索失败：${state().error}`}
@@ -346,19 +368,19 @@ export default Plugin.define({
 
           <Show when={state().status === "ready"}>
             <Show when={state().degraded}>
-              <text fg={theme.text.feedback.warning.base} wrapMode="word">
+              <text fg={theme.text.feedback.warning.base} wrapMode="word" flexShrink={0}>
                 语义/混合检索尚未启用，已降级为关键词检索
               </text>
             </Show>
-            <text fg={theme.text.muted}>
+            <text fg={theme.text.muted} flexShrink={0}>
               {state().hits.length === 0 ? "没有匹配结果" : `找到 ${state().hits.length} 条结果`}
             </text>
             <Show when={state().hits.length > 0}>
               <scrollbox
-                ref={(element: ScrollBoxRenderable) => {
-                  scrollbox = element
-                }}
+                ref={(element: ScrollBoxRenderable) => setScrollboxEl(element)}
                 flexGrow={1}
+                flexShrink={1}
+                minHeight={0}
                 scrollY={true}
                 focused={props.panel.focused && focusArea() === "panel"}
                 backgroundColor={theme.background.base}
@@ -373,6 +395,7 @@ export default Plugin.define({
                       <box
                         id={hitElementID(state().sessionID, index())}
                         flexDirection="column"
+                        flexShrink={0}
                         marginBottom={1}
                         padding={1}
                         gap={0}
@@ -402,7 +425,9 @@ export default Plugin.define({
             </Show>
           </Show>
 
-          <text fg={theme.text.faint}>{hint()}</text>
+          <text fg={theme.text.faint} flexShrink={0}>
+            {hint()}
+          </text>
         </box>
       )
     }

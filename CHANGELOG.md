@@ -11,7 +11,7 @@
 - `memory_search` 工具：按关键词检索长期记忆与 daily 日志，支持 `scope`、`mode`、`limit`（**必填**正整数，上限 50；仅 AI 工具调用传数量限制）。
 - `/memory-search [关键词]` 命令：支持 `--scope=all|memory|daily`、`--mode=keyword|semantic|hybrid`；用户搜索不限制条数（`--limit` 被拒绝，limit 仅用于 AI 的 `memory_search` 工具且必填）；通过服务端 RPC `searchRequested` 事件桥接客户端打开搜索面板。无关键词时打开交互式搜索框并预设选项，不再显示用法错误。
 - RPC `project-memory` 新增 `searchRequested` 事件（对象数据，携带 `sessionID`、解析后的查询参数或 `error`），`registerMemoryRpc` 暴露 `events.emit` 供命令发送。
-- TUI 插件（导出 `./tui`，需支持 TUI 插件的 OpenCode 2.6.x）：自动订阅 `searchRequested` 事件，打开 `session.panel` 只读搜索面板（面板名 `project-memory.search`），内置搜索输入框与可选的模式/范围，展示 loading/空结果/错误/降级提示与命中片段；无参数 `/memory-search` 进入交互式搜索框模式而非显示用法错误；使用序号丢弃过期响应，支持 Tab 切换字段、←/→ 选择选项、Enter 搜索、键盘上下移动/滚动/全屏/关闭，主题跟随宿主语义 token；不直接访问文件，无网络。
+- TUI 插件（导出 `./tui`，需支持 TUI 插件的 OpenCode 2.6.x）：自动订阅 `searchRequested` 事件，打开 `session.panel` 只读搜索面板（面板名 `project-memory.search`），内置搜索输入框与可选的模式/范围，展示 loading/空结果/错误/降级提示与命中片段；无参数 `/memory-search` 进入交互式搜索框模式而非显示用法错误；使用序号丢弃过期响应，支持 Tab 切换字段、←/→ 选择选项、Enter 搜索、键盘上下移动/滚动/全屏/关闭，主题跟随宿主语义 token；结果区受高度约束、头部/搜索框/提示行保持可见，编辑态自动聚焦并在点击查询区时恢复输入焦点；不直接访问文件，无网络。
 - 实验性 Desktop GUI（导出 `./gui-experimental`，需 OpenCode Desktop 2.6.x、GUI contract 1.22）：侧边栏「记忆」入口与 `project-memory.open` 命令，只读展示 `MEMORY.md`、daily 日志列表与内容，并支持关键词搜索与匹配高亮；仅申请 `server-rpc` 能力，所有数据经服务端 RPC 获取，无前端打包步骤，文案支持中英文。不支持该契约的宿主会跳过 GUI，不影响其余功能。
 - GUI bundle 检查脚本 `scripts/check-gui-bundle.mjs` 并接入 `npm run check` 与 CI。
 - 英文 README 与中文 README（`README.zh-CN.md`）。
@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- 修复 AI 很少主动写 daily 日志：将可信的静态记忆使用规则移出 `<memory-context data-only="true">` 不可信数据块，仅 `MEMORY.md` 正文保留包裹；规则与 `memory_append`/`memory_search` 工具描述明确要求在本轮完成可交付改动/决策/踩坑/用户偏好后、给出最终回复前主动调用 `memory_append`。
 - 兼容缺少时间戳的旧格式 daily 条目。
 - 加固 GUI 加载失败提示与重试、搜索请求竞态、RPC 作用域校验与 `readDaily` 日期校验。
 - 修正 GUI 加载 RPC 结果时的 envelope 解包、侧边栏入口样式与标题栏多余按钮。

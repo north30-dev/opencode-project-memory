@@ -120,11 +120,12 @@ const plugin = {
 
     // 注册 memory 命名空间下的两个工具：append（仅写 daily）与 search（关键词检索）。
     await ctx.tool.transform((editor) => {
-      editor.namespace({ name: "memory", description: "项目记忆（daily 日志追加）" })
+      editor.namespace({ name: "memory", description: "项目记忆（daily 日志追加与关键词检索）" })
       editor.add({
         name: "append",
         description:
-          "向当天的 daily 日志追加一条带时间戳的记录；不能写 MEMORY.md（长期记忆请用 Edit）",
+          "向当天的 daily 日志追加一条带时间戳的记录；不能写 MEMORY.md（长期记忆请用 Edit）。" +
+          "只要本轮完成了可交付改动、做出技术决策、踩到坑或用户表达了偏好，就在给出最终回复前主动调用，不要等用户提醒",
         input: {
           type: "object",
           properties: {
@@ -174,7 +175,7 @@ const plugin = {
       editor.add({
         name: "search",
         description:
-          "按关键词搜索项目记忆（MEMORY.md 与 daily 日志），返回匹配的路径、行号范围与片段；需要全文时用 Read 打开对应行",
+          "按关键词搜索项目记忆（MEMORY.md 与 daily 日志），返回匹配的路径、行号范围与片段；回忆历史细节、daily 记录或项目约定前先调用，需要全文时用 Read 打开对应行",
         input: {
           type: "object",
           properties: {
