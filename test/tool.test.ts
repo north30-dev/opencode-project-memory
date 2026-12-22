@@ -120,7 +120,7 @@ describe("memory_search 工具", () => {
         const search = harness.tools.get("search")
         expect(search?.options).toEqual({ namespace: "memory", codemode: true })
         expect(search?.input).toMatchObject({
-          required: ["query"],
+          required: ["query", "limit"],
           properties: expect.objectContaining({
             query: expect.objectContaining({ type: "string", minLength: 1 }),
           }),
@@ -142,7 +142,7 @@ describe("memory_search 工具", () => {
       const harness = createToolHarness(dir)
       const cleanup = await plugin.setup(harness.ctx)
       try {
-        const content = await runTool(harness.tools, "search", { query: "deploy" })
+        const content = await runTool(harness.tools, "search", { query: "deploy", limit: 10 })
         expect(content).toContain("找到 2 条结果（mode=keyword）")
         expect(content).toContain(join(dir, ".opencode", "memory", "MEMORY.md"))
         expect(content).toContain(join(dir, ".opencode", "memory", "daily", "2026-12-15.md"))
@@ -150,6 +150,7 @@ describe("memory_search 工具", () => {
         const daily = await runTool(harness.tools, "search", {
           query: "deploy",
           scope: "daily",
+          limit: 10,
         })
         expect(daily).toContain("找到 1 条结果")
         expect(daily).toContain("[2026-12-15]")
@@ -171,6 +172,7 @@ describe("memory_search 工具", () => {
         const semantic = await runTool(harness.tools, "search", {
           query: "deploy",
           mode: "semantic",
+          limit: 10,
         })
         expect(semantic).toContain("已降级为关键词检索")
         expect(semantic).toContain("找到 2 条结果（mode=keyword）")
@@ -178,6 +180,7 @@ describe("memory_search 工具", () => {
         const hybrid = await runTool(harness.tools, "search", {
           query: "deploy",
           mode: "hybrid",
+          limit: 10,
         })
         expect(hybrid).toContain("已降级为关键词检索")
         expect(hybrid).toContain("找到 2 条结果")
@@ -192,18 +195,23 @@ describe("memory_search 工具", () => {
       const harness = createToolHarness(dir)
       const cleanup = await plugin.setup(harness.ctx)
       try {
-        expect(await runTool(harness.tools, "search", { query: "   " })).toContain("query 不能为空")
-        expect(await runTool(harness.tools, "search", { query: "x", mode: "bad" })).toContain(
-          "mode 无效",
+        expect(await runTool(harness.tools, "search", { query: "   ", limit: 10 })).toContain(
+          "query 不能为空",
         )
-        expect(await runTool(harness.tools, "search", { query: "x", scope: "bad" })).toContain(
-          "scope 无效",
-        )
+        expect(
+          await runTool(harness.tools, "search", { query: "x", mode: "bad", limit: 10 }),
+        ).toContain("mode 无效")
+        expect(
+          await runTool(harness.tools, "search", { query: "x", scope: "bad", limit: 10 }),
+        ).toContain("scope 无效")
         expect(await runTool(harness.tools, "search", { query: "x", limit: 0 })).toContain(
-          "limit 必须是正整数",
+          "limit 必填，且必须是正整数",
         )
         expect(await runTool(harness.tools, "search", { query: "x", limit: "3" })).toContain(
-          "limit 必须是正整数",
+          "limit 必填，且必须是正整数",
+        )
+        expect(await runTool(harness.tools, "search", { query: "x" })).toContain(
+          "limit 必填，且必须是正整数",
         )
       } finally {
         cleanup()
@@ -216,7 +224,7 @@ describe("memory_search 工具", () => {
       const unresolved = createToolHarness(dir, { resolvePaths: false })
       const cleanupUnresolved = await plugin.setup(unresolved.ctx)
       try {
-        expect(await runTool(unresolved.tools, "search", { query: "x" })).toContain(
+        expect(await runTool(unresolved.tools, "search", { query: "x", limit: 10 })).toContain(
           "无法定位项目记忆目录",
         )
       } finally {
@@ -231,7 +239,9 @@ describe("memory_search 工具", () => {
       const broken = createToolHarness(dir)
       const cleanupBroken = await plugin.setup(broken.ctx)
       try {
-        expect(await runTool(broken.tools, "search", { query: "deploy" })).toContain("搜索失败")
+        expect(await runTool(broken.tools, "search", { query: "deploy", limit: 10 })).toContain(
+          "搜索失败",
+        )
       } finally {
         cleanupBroken()
       }

@@ -89,17 +89,19 @@ describe("parseSearchCommand", () => {
       query: "deploy 配置",
       mode: "keyword",
       scope: "all",
-      limit: 10,
     })
   })
 
-  test("解析 scope/mode/limit，limit 超出上限截断", () => {
-    expect(parseSearchCommand("deploy --scope=daily --mode=semantic --limit=999")).toEqual({
+  test("解析 scope/mode，不接受 limit", () => {
+    expect(parseSearchCommand("deploy --scope=daily --mode=semantic")).toEqual({
       ok: true,
       query: "deploy",
       mode: "semantic",
       scope: "daily",
-      limit: 50,
+    })
+    expect(parseSearchCommand("deploy --limit=1")).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("--limit"),
     })
   })
 
@@ -109,23 +111,18 @@ describe("parseSearchCommand", () => {
       query: "",
       mode: "keyword",
       scope: "all",
-      limit: 10,
     })
-    expect(parseSearchCommand("--scope=daily --mode=hybrid --limit=20")).toEqual({
+    expect(parseSearchCommand("--scope=daily --mode=hybrid")).toEqual({
       ok: true,
       query: "",
       mode: "hybrid",
       scope: "daily",
-      limit: 20,
     })
     expect(parseSearchCommand("deploy --scope=bad")).toMatchObject({
       ok: false,
       message: "scope 无效：bad，应为 all、memory 或 daily",
     })
     expect(parseSearchCommand("deploy --mode=bad")).toMatchObject({ ok: false })
-    for (const value of ["0", "-1", "1.5", "abc"]) {
-      expect(parseSearchCommand(`deploy --limit=${value}`)).toMatchObject({ ok: false })
-    }
   })
 })
 
@@ -139,7 +136,7 @@ describe("/memory-search 命令", () => {
 
       await command?.execute({
         sessionID: "s1",
-        prompt: { text: "deploy --scope=daily --limit=1" },
+        prompt: { text: "deploy --scope=daily" },
       })
       expect(harness.events).toEqual([
         {
@@ -149,7 +146,6 @@ describe("/memory-search 命令", () => {
             query: "deploy",
             mode: "keyword",
             scope: "daily",
-            limit: 1,
           },
         },
       ])
@@ -160,22 +156,22 @@ describe("/memory-search 命令", () => {
       })
       expect(harness.events[1]).toEqual({
         name: "searchRequested",
-        data: { sessionID: "s1", query: "deploy", mode: "semantic", scope: "all", limit: 10 },
+        data: { sessionID: "s1", query: "deploy", mode: "semantic", scope: "all" },
       })
 
       await command?.execute({ sessionID: "s1", prompt: { text: "  " } })
       expect(harness.events[2]).toEqual({
         name: "searchRequested",
-        data: { sessionID: "s1", mode: "keyword", scope: "all", limit: 10 },
+        data: { sessionID: "s1", mode: "keyword", scope: "all" },
       })
 
       await command?.execute({
         sessionID: "s1",
-        prompt: { text: "--scope=daily --mode=hybrid --limit=20" },
+        prompt: { text: "--scope=daily --mode=hybrid" },
       })
       expect(harness.events[3]).toEqual({
         name: "searchRequested",
-        data: { sessionID: "s1", mode: "hybrid", scope: "daily", limit: 20 },
+        data: { sessionID: "s1", mode: "hybrid", scope: "daily" },
       })
 
       await command?.execute({ sessionID: "s1", prompt: { text: "deploy --scope=bad" } })

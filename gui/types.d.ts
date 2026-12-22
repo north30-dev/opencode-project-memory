@@ -48,7 +48,6 @@ interface GuiSearchRequest {
   query: string
   mode: GuiSearchMode
   scope: GuiSearchScope
-  limit?: number
 }
 
 /** 归一化后的服务端 `searchRequested` 事件负载。 */
@@ -57,7 +56,6 @@ interface GuiSearchEvent {
   query: string
   mode: GuiSearchMode
   scope: GuiSearchScope
-  limit: number
   error: string
 }
 
@@ -72,7 +70,6 @@ interface GuiState {
     query: string
     mode: GuiSearchMode
     scope: GuiSearchScope
-    limit: number
     degraded: boolean
     hits: GuiSearchHit[]
     error: string

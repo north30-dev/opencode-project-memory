@@ -27,7 +27,6 @@ function event(overrides: Partial<TuiSearchEvent> = {}): TuiSearchEvent {
     query: "deploy",
     mode: "keyword",
     scope: "all",
-    limit: 10,
     error: "",
     ...overrides,
   }
@@ -58,7 +57,6 @@ describe("tui search state", () => {
       hits: [],
       error: "",
       selected: 0,
-      limit: 10,
     })
   })
 
@@ -71,14 +69,12 @@ describe("tui search state", () => {
         query: " deploy ",
         mode: "hybrid",
         scope: "memory",
-        limit: 999,
       }),
     ).toEqual({
       sessionID: "s1",
       query: "deploy",
       mode: "hybrid",
       scope: "memory",
-      limit: 50,
       error: "",
     })
     expect(
@@ -86,14 +82,12 @@ describe("tui search state", () => {
         sessionID: "s1",
         mode: "weird",
         scope: "weird",
-        limit: 0,
       }),
     ).toEqual({
       sessionID: "s1",
       query: "",
       mode: "keyword",
       scope: "all",
-      limit: 10,
       error: "",
     })
     expect(parseTuiSearchEvent({ sessionID: "s1", error: "用法" })?.error).toBe("用法")
@@ -102,10 +96,10 @@ describe("tui search state", () => {
   test("成功事件发起搜索并归一化命中、降级标记", async () => {
     const pending = deferred<unknown>()
     const harness = createHarness(() => pending.promise)
-    harness.controller.handleEvent(event({ mode: "semantic", scope: "daily", limit: 3 }))
+    harness.controller.handleEvent(event({ mode: "semantic", scope: "daily" }))
 
     expect(harness.calls).toEqual([
-      { sessionID: "s1", query: "deploy", mode: "semantic", scope: "daily", limit: 3 },
+      { sessionID: "s1", query: "deploy", mode: "semantic", scope: "daily" },
     ])
     expect(harness.controller.getState().status).toBe("loading")
     expect(harness.states).toHaveLength(1)
@@ -154,14 +148,13 @@ describe("tui search state", () => {
 
   test("空查询事件进入编辑态，输入并提交后才调用 RPC，且沿用事件预设选项", async () => {
     const harness = createHarness(async () => ({ degraded: false, hits: [] }))
-    harness.controller.handleEvent(event({ query: "", mode: "hybrid", scope: "daily", limit: 20 }))
+    harness.controller.handleEvent(event({ query: "", mode: "hybrid", scope: "daily" }))
     expect(harness.calls).toHaveLength(0)
     expect(harness.controller.getState()).toMatchObject({
       sessionID: "s1",
       query: "",
       mode: "hybrid",
       scope: "daily",
-      limit: 20,
       status: "editing",
       error: "",
     })
@@ -170,7 +163,7 @@ describe("tui search state", () => {
     expect(harness.controller.getState().query).toBe("deploy")
     harness.controller.submit()
     expect(harness.calls).toEqual([
-      { sessionID: "s1", query: "deploy", mode: "hybrid", scope: "daily", limit: 20 },
+      { sessionID: "s1", query: "deploy", mode: "hybrid", scope: "daily" },
     ])
     await flush()
     expect(harness.controller.getState().status).toBe("ready")
@@ -195,7 +188,6 @@ describe("tui search state", () => {
       query: "deploy",
       mode: "semantic",
       scope: "daily",
-      limit: 10,
     })
     await flush()
     expect(harness.controller.getState().status).toBe("ready")

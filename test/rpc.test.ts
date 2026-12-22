@@ -138,7 +138,6 @@ describe("registerMemoryRpc", () => {
         query: "deploy",
         mode: "keyword",
         scope: "all",
-        limit: 10,
       })
       expect(harness.emits).toEqual([
         {
@@ -148,7 +147,6 @@ describe("registerMemoryRpc", () => {
             query: "deploy",
             mode: "keyword",
             scope: "all",
-            limit: 10,
           },
         },
       ])
@@ -278,7 +276,7 @@ describe("registerMemoryRpc", () => {
     })
   })
 
-  test("search 校验参数并支持 scope/limit", async () => {
+  test("search 校验参数并支持 scope，用户搜索不传 limit 返回全部命中", async () => {
     await withTempDir(async (dir) => {
       await seed(dir)
       const harness = createHarness(dir)
@@ -286,12 +284,16 @@ describe("registerMemoryRpc", () => {
 
       const scoped = (await harness
         .handlers()
-        .search?.(
-          { sessionID: "s1", query: "deploy", scope: "daily", limit: 1 },
-          callContext(),
-        )) as { hits: Array<{ date?: string }> }
+        .search?.({ sessionID: "s1", query: "deploy", scope: "daily" }, callContext())) as {
+        hits: Array<{ date?: string }>
+      }
       expect(scoped.hits).toHaveLength(1)
       expect(scoped.hits[0]?.date).toBe("2026-12-15")
+
+      const all = (await harness
+        .handlers()
+        .search?.({ sessionID: "s1", query: "deploy" }, callContext())) as { hits: unknown[] }
+      expect(all.hits).toHaveLength(2)
 
       const emptyQuery = (await harness
         .handlers()

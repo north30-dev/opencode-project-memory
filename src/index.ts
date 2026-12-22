@@ -35,7 +35,6 @@ const MEMORY_INSTRUCTION_KEY = "project-memory"
 
 const SEARCH_MODES: readonly SearchMode[] = ["keyword", "semantic", "hybrid"]
 const SEARCH_SCOPES: readonly SearchScope[] = ["all", "memory", "daily"]
-const SEARCH_DEFAULT_LIMIT = 10
 const SEARCH_MAX_LIMIT = 50
 
 /** `memory_append` 工具入参的原始形态，运行时逐字段校验。 */
@@ -192,10 +191,10 @@ const plugin = {
             },
             limit: {
               type: "number",
-              description: "返回条数，默认 10，上限 50",
+              description: "必填；返回条数上限（正整数，上限 50）",
             },
           },
-          required: ["query"],
+          required: ["query", "limit"],
           additionalProperties: false,
         },
         options: { namespace: "memory", codemode: true },
@@ -216,17 +215,11 @@ const plugin = {
             return { content: "错误：scope 无效，应为 all、memory 或 daily" }
           }
 
-          let limit = SEARCH_DEFAULT_LIMIT
-          if (input.limit !== undefined) {
-            if (
-              typeof input.limit !== "number" ||
-              !Number.isFinite(input.limit) ||
-              input.limit < 1
-            ) {
-              return { content: "错误：limit 必须是正整数" }
-            }
-            limit = Math.min(Math.floor(input.limit), SEARCH_MAX_LIMIT)
+          // AI 工具调用必须显式传 limit；用户界面检索走 RPC 不传 limit、不限制条数。
+          if (typeof input.limit !== "number" || !Number.isFinite(input.limit) || input.limit < 1) {
+            return { content: "错误：limit 必填，且必须是正整数" }
           }
+          const limit = Math.min(Math.floor(input.limit), SEARCH_MAX_LIMIT)
 
           try {
             const paths = await getPaths(ctx, tool.sessionID, pathCache)

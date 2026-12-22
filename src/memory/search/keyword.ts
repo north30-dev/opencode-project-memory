@@ -79,14 +79,14 @@ function buildSnippet(chunk: MemoryChunk, terms: readonly string[]): string {
     .trim()
 }
 
-/** 同步版本的关键词检索，供测试与 provider 内部复用。 */
+/** 同步版本的关键词检索，供测试与 provider 内部复用；limit 未提供时返回全部命中。 */
 export function keywordSearch(
   chunks: readonly MemoryChunk[],
   query: string,
-  limit = 20,
+  limit?: number,
 ): SearchHit[] {
   const terms = tokenize(query)
-  if (terms.length === 0 || limit <= 0) return []
+  if (terms.length === 0 || (limit !== undefined && limit <= 0)) return []
 
   const scored: Array<{ chunk: MemoryChunk; score: number }> = []
   for (const chunk of chunks) {
@@ -106,7 +106,8 @@ export function keywordSearch(
     return a.chunk.lines[0] - b.chunk.lines[0]
   })
 
-  return scored.slice(0, limit).map(({ chunk, score }) => ({
+  const selected = limit === undefined ? scored : scored.slice(0, limit)
+  return selected.map(({ chunk, score }) => ({
     path: chunk.path,
     chunkID: chunk.id,
     source: "keyword" as const,

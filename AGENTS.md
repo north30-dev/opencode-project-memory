@@ -12,7 +12,7 @@
 
 **当前状态：0.1.0 功能与发布准备已完成，CI 已通过，零运行时依赖，尚未打 tag / 发布。** `src/`、`test/`、`.github/workflows/ci.yml`、`SECURITY.md`、`publish.yml` 均已就绪；开发环境运行时与桌面端均为 OpenCode 2.6.6。发布名不能用无 scope 的 `opencode-project-memory`（已被一个 V1 包占用，且该包在 OpenCode 2.x 下不可用）。
 
-**0.2.0 开发在 `feature/0.2.0-gui-search` 分支进行；发版策略（用户明确要求）：等向量检索也完成后再统一打 tag / 发布 0.2.0，当前不打 tag、不发布。** M5/M6/M6.5 已完成：`src/rpc.ts`（`overview`/`readDaily`/`search` + `updated`/`searchRequested` 事件，RPC id `project-memory`，导出 `./rpc`）、`src/memory/search/`、`gui/` 只读面板（`./gui-experimental`，仍只申请 `server-rpc`，全部数据走 `Server.RpcAsync` 并带 `{ directory }`，并订阅 `rpc.project-memory.searchRequested`）、TUI 插件 `./tui`（`src/tui.tsx` + `src/tui/state.ts`，`session.panel` 只读搜索面板，内置搜索输入框与可选的模式/范围/上限；无参数 `/memory-search` 进入交互式编辑态而非用法错误）、`/memory-search` 通过 RPC 事件桥接客户端（**不调用 `ctx.session.synthetic`/`prompt`，不触发模型回合**）。`tsconfig.tui.json`、`gui/tsconfig.json`、Prettier、`scripts/check-gui-bundle.mjs` 已接入 `check` 与 CI；`test/*` 覆盖命令事件、RPC 事件、TUI 状态控制器、GUI 事件/竞态。剩余：Windows Desktop 连 WSL 实测 AC-13~19、真实 TUI/Desktop 交互实测 AC-21~23，以及暂缓的 0.2.0 发布流程。
+**0.2.0 开发在 `feature/0.2.0-gui-search` 分支进行；发版策略（用户明确要求）：等向量检索也完成后再统一打 tag / 发布 0.2.0，当前不打 tag、不发布。** M5/M6/M6.5 已完成：`src/rpc.ts`（`overview`/`readDaily`/`search` + `updated`/`searchRequested` 事件，RPC id `project-memory`，导出 `./rpc`）、`src/memory/search/`、`gui/` 只读面板（`./gui-experimental`，仍只申请 `server-rpc`，全部数据走 `Server.RpcAsync` 并带 `{ directory }`，并订阅 `rpc.project-memory.searchRequested`）、TUI 插件 `./tui`（`src/tui.tsx` + `src/tui/state.ts`，`session.panel` 只读搜索面板，内置搜索输入框与可选的模式/范围；无参数 `/memory-search` 进入交互式编辑态而非用法错误；用户搜索不限制条数）、`/memory-search` 通过 RPC 事件桥接客户端（**不调用 `ctx.session.synthetic`/`prompt`，不触发模型回合**）。`tsconfig.tui.json`、`gui/tsconfig.json`、Prettier、`scripts/check-gui-bundle.mjs` 已接入 `check` 与 CI；`test/*` 覆盖命令事件、RPC 事件、TUI 状态控制器、GUI 事件/竞态。剩余：Windows Desktop 连 WSL 实测 AC-13~19、真实 TUI/Desktop 交互实测 AC-21~23，以及暂缓的 0.2.0 发布流程。
 
 ## 开发计划
 
@@ -88,7 +88,7 @@ node scripts/check-gui-bundle.mjs      # GUI bundle 限制检查
 - 注入文本在同一会话内必须逐字节稳定：不得包含时间戳、日期或随机值（保护 KV cache）。只注入静态规则文本 + `MEMORY.md`；每会话快照由 `mtime` 失效。
 - `MEMORY.md` 中的 `##` 标题是契约的一部分：digest = 每段标题 + 首个非空非标题行。不要随意改动该约定。
 - 只约定两个固定文件。不要新增 `IDENTITY.md`、`USER.md`、`notes/` 等。
-- 只提供两个自定义工具：`memory_append`（仅写 daily；`target="memory"` 进入 execute 后明确拒绝，因此枚举里保留 `memory`）与 `memory_search`（关键词检索，语义/混合降级；与 RPC `search` 共用 `searchMemory()`；默认 limit 10、上限 50）。读全文与列目录用内置 Read/Glob。
+- 只提供两个自定义工具：`memory_append`（仅写 daily；`target="memory"` 进入 execute 后明确拒绝，因此枚举里保留 `memory`）与 `memory_search`（关键词检索，语义/混合降级；与 RPC `search` 共用 `searchMemory()`；`limit` 必填正整数、上限 50；用户界面/RPC 搜索不传 limit，返回全部命中）。读全文与列目录用内置 Read/Glob。
 - 写入只能是追加或原子写（`tmp` + rename）；插件不得删除文件或覆盖已有文件（`/memory-init` 幂等）。
 - 无网络、无子进程、无向量库/嵌入模型。记忆目录被 gitignore，不进 Git。
 - 插件 id 固定为 `project.memory`，用户用 `"-project.memory"` 关闭；id 与包名解耦。

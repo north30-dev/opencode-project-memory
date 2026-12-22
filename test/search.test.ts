@@ -65,15 +65,15 @@ describe("searchMemory", () => {
     })
   })
 
-  test("limit 生效，非法 limit 回落默认值", async () => {
+  test("未提供 limit 时返回全部命中；提供 limit 时生效", async () => {
     await withTempDir(async (dir) => {
       await seedMemory(dir)
       const paths = memoryPathsForRoot(dir)
+      const all = await searchMemory(paths, { query: "deploy" })
+      expect(all.hits).toHaveLength(2)
+
       const output = await searchMemory(paths, { query: "deploy", limit: 1 })
       expect(output.hits).toHaveLength(1)
-
-      const fallback = await searchMemory(paths, { query: "deploy", limit: -1 })
-      expect(fallback.hits).toHaveLength(2)
     })
   })
 

@@ -10,11 +10,6 @@ import type { SearchMode, SearchScope } from "../memory/search/types.ts"
 export const TUI_SEARCH_MODES: readonly SearchMode[] = ["keyword", "semantic", "hybrid"]
 /** 面板内可选检索范围。 */
 export const TUI_SEARCH_SCOPES: readonly SearchScope[] = ["all", "memory", "daily"]
-/** 面板内可选结果上限。 */
-export const TUI_SEARCH_LIMITS: readonly number[] = [5, 10, 20, 50]
-
-const DEFAULT_LIMIT = 10
-const MAX_LIMIT = 50
 
 /** 面板内单条搜索结果（与 RPC `search` 输出的 hit 对应）。 */
 export interface TuiSearchHit {
@@ -34,7 +29,6 @@ export interface TuiSearchEvent {
   readonly query: string
   readonly mode: SearchMode
   readonly scope: SearchScope
-  readonly limit: number
   /** 非空表示服务端解析/发送失败，客户端只展示错误而不发起搜索。 */
   readonly error: string
 }
@@ -45,7 +39,6 @@ export interface TuiSearchRequest {
   readonly query: string
   readonly mode: SearchMode
   readonly scope: SearchScope
-  readonly limit: number
 }
 
 /** TUI 搜索面板的完整渲染状态。 */
@@ -54,7 +47,6 @@ export interface TuiSearchState {
   readonly query: string
   readonly mode: SearchMode
   readonly scope: SearchScope
-  readonly limit: number
   /**
    * idle：尚未收到事件；editing：交互式搜索框模式（空参数命令打开，尚未搜索）；
    * loading/ready/error：一次搜索请求的状态。
@@ -83,7 +75,6 @@ export interface TuiSearchController {
   /** 更新检索选项；已有搜索态时按新选项重跑。 */
   setMode(mode: SearchMode): void
   setScope(scope: SearchScope): void
-  setLimit(limit: number): void
   /** 用当前输入框内容与选项发起搜索。 */
   submit(): void
   /** 按上次成功的请求重试；没有可用请求时不做任何事。 */
@@ -104,7 +95,6 @@ export function initialTuiSearchState(): TuiSearchState {
     query: "",
     mode: "keyword",
     scope: "all",
-    limit: DEFAULT_LIMIT,
     status: "idle",
     degraded: false,
     hits: [],
@@ -125,9 +115,8 @@ export function parseTuiSearchEvent(raw: unknown): TuiSearchEvent | undefined {
   const query = typeof raw.query === "string" ? raw.query.trim() : ""
   const mode = isMode(raw.mode) ? raw.mode : "keyword"
   const scope = isScope(raw.scope) ? raw.scope : "all"
-  const limit = normalizeLimit(raw.limit)
   const error = typeof raw.error === "string" ? raw.error : ""
-  return { sessionID, query, mode, scope, limit, error }
+  return { sessionID, query, mode, scope, error }
 }
 
 /** 进入交互式搜索框模式：保留事件预设的选项，清空旧结果与错误。 */
@@ -138,7 +127,6 @@ export function applyTuiEventEdit(state: TuiSearchState, event: TuiSearchEvent):
     query: "",
     mode: event.mode,
     scope: event.scope,
-    limit: event.limit,
     status: "editing",
     degraded: false,
     hits: [],
@@ -155,7 +143,6 @@ export function applyTuiEventStarted(state: TuiSearchState, event: TuiSearchEven
     query: event.query,
     mode: event.mode,
     scope: event.scope,
-    limit: event.limit,
     status: "loading",
     degraded: false,
     hits: [],
@@ -171,7 +158,6 @@ export function applyTuiEventError(event: TuiSearchEvent): TuiSearchState {
     query: event.query,
     mode: event.mode,
     scope: event.scope,
-    limit: event.limit,
     status: "error",
     degraded: false,
     hits: [],
@@ -282,10 +268,9 @@ export function createTuiSearchController(deps: TuiSearchControllerDeps): TuiSea
   }
 
   /** 更新选项；已有搜索态时按新选项立即重跑，编辑态只更新选择。 */
-  function updateOption(patch: Partial<Pick<TuiSearchState, "mode" | "scope" | "limit">>): void {
+  function updateOption(patch: Partial<Pick<TuiSearchState, "mode" | "scope">>): void {
     const next: TuiSearchState = { ...state, ...patch }
-    const unchanged =
-      next.mode === state.mode && next.scope === state.scope && next.limit === state.limit
+    const unchanged = next.mode === state.mode && next.scope === state.scope
     if (unchanged) return
     state = next
     if (
@@ -298,7 +283,6 @@ export function createTuiSearchController(deps: TuiSearchControllerDeps): TuiSea
         query: state.query,
         mode: state.mode,
         scope: state.scope,
-        limit: state.limit,
       })
       return
     }
@@ -324,7 +308,6 @@ export function createTuiSearchController(deps: TuiSearchControllerDeps): TuiSea
         query: event.query,
         mode: event.mode,
         scope: event.scope,
-        limit: event.limit,
       })
     },
     setQuery(query) {
@@ -337,9 +320,6 @@ export function createTuiSearchController(deps: TuiSearchControllerDeps): TuiSea
     setScope(scope) {
       updateOption({ scope })
     },
-    setLimit(limit) {
-      updateOption({ limit: normalizeLimit(limit) })
-    },
     submit() {
       if (state.sessionID === "") return
       run({
@@ -347,7 +327,6 @@ export function createTuiSearchController(deps: TuiSearchControllerDeps): TuiSea
         query: state.query,
         mode: state.mode,
         scope: state.scope,
-        limit: state.limit,
       })
     },
     retry() {
@@ -400,14 +379,6 @@ function describeError(error: unknown): string {
   }
   if (error instanceof Error) return error.message
   return String(error)
-}
-
-/** 归一化 limit：正整数、截断到 50，非法值回落 10（与命令解析一致）。 */
-function normalizeLimit(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_LIMIT
-  const floored = Math.floor(value)
-  if (floored < 1) return DEFAULT_LIMIT
-  return Math.min(floored, MAX_LIMIT)
 }
 
 function isMode(value: unknown): value is SearchMode {

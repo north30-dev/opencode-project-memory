@@ -156,7 +156,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-4.4 | `date` 非法或超过今天时拒绝并给出清晰错误 | P1 |
 | FR-4.5 | 工具在 Code Mode 下可调用，命名空间为 `memory` | P0 |
 | FR-4.6 | 不提供 `memory_read` / `memory_list`（读取全文与列目录复用内置 Read/Glob） | P0 |
-| FR-4.7 | 提供工具 `memory_search`：入参 `query`（必填）、`mode`（默认 `keyword`）、`scope`（`all`/`memory`/`daily`，默认 `all`）、`limit`（默认 10、上限 50）；返回路径、行号范围、标题/日期与片段；`semantic`/`hybrid` 未启用时降级为关键词并明确说明 | P0 |
+| FR-4.7 | 提供工具 `memory_search`：入参 `query`（必填）、`mode`（默认 `keyword`）、`scope`（`all`/`memory`/`daily`，默认 `all`）、`limit`（**必填**正整数，上限 50，缺失或非法拒绝）；返回路径、行号范围、标题/日期与片段；`semantic`/`hybrid` 未启用时降级为关键词并明确说明 | P0 |
 
 ### FR-5 命令
 
@@ -167,7 +167,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-5.3 | `/memory-consolidate [days]`：让 AI 读取最近 N 天 daily，合并去重改写 `MEMORY.md` | P1 |
 | FR-5.4 | `days` 默认 7，上限 90；非法值回落默认值并说明 | P1 |
 | FR-5.5 | 无日志时不产生任何写入，仅回复"无可整理内容" | P1 |
-| FR-5.6 | `/memory-search [query] [--scope=all\|memory\|daily] [--mode=keyword\|semantic\|hybrid] [--limit=N]`：服务端解析参数并通过 RPC `searchRequested` 事件通知 TUI/Desktop 打开侧面板展示检索结果，**不得调用 `ctx.session.synthetic` / `ctx.session.prompt` 触发模型回合**；空查询（仅命令或仅选项）打开交互式搜索框并预设选项，非法参数通过事件把错误交给客户端展示；RPC 不可用或事件发送失败时记录日志 | P1 |
+| FR-5.6 | `/memory-search [query] [--scope=all\|memory\|daily] [--mode=keyword\|semantic\|hybrid]`：用户搜索不限制返回条数（不接受 `--limit`），服务端解析参数并通过 RPC `searchRequested` 事件通知 TUI/Desktop 打开侧面板展示检索结果，**不得调用 `ctx.session.synthetic` / `ctx.session.prompt` 触发模型回合**；空查询（仅命令或仅选项）打开交互式搜索框并预设选项，非法参数通过事件把错误交给客户端展示；RPC 不可用或事件发送失败时记录日志 | P1 |
 
 ### FR-6 配置
 
@@ -207,7 +207,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-9.7 | 文案走宿主 i18n，提供 `locales/zh.json` 与 `locales/en.json`，缺失时回退 en | P2 |
 | FR-9.8 | 目标宿主为 OpenCode Desktop 2.6.x（GUI contract 1.22）；宿主不支持时 GUI 不加载，服务端功能不受影响 | P0 |
 | FR-9.9 | GUI 页面使用宿主提供的 `ui.*` 声明式节点与 `ctx.CreateSignal()`，不引入 React/Solid 等前端框架，不增加打包步骤 | P0 |
-| FR-9.10 | GUI 订阅 `rpc.project-memory.searchRequested` 事件：空查询事件切到搜索页并预设模式/范围/上限、清空输入框等待用户输入，不报错也不发起搜索；非空查询预设搜索框与参数并触发搜索；错误事件展示错误；通过 `Layout.OpenPanel("main", { sessionId })` 打开事件所属会话的面板，不把其他会话的事件套到当前面板；连接随窗口半区停止自动结束 | P0 |
+| FR-9.10 | GUI 订阅 `rpc.project-memory.searchRequested` 事件：空查询事件切到搜索页并预设模式/范围、清空输入框等待用户输入，不报错也不发起搜索；非空查询预设搜索框与参数并触发搜索（不传 limit，返回全部命中）；错误事件展示错误；通过 `Layout.OpenPanel("main", { sessionId })` 打开事件所属会话的面板，不把其他会话的事件套到当前面板；连接随窗口半区停止自动结束 | P0 |
 
 ### FR-10 RPC 与检索（0.2.0，预留向量检索）
 
@@ -216,7 +216,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-10.1 | 导出 `./rpc`，RPC id 固定为 `project-memory`，由服务端 `ctx.rpc.register` 实现 | P0 |
 | FR-10.2 | `overview`：返回 `MEMORY.md` 全文、字符数、daily 列表（日期、条目数、修改时间）、项目根 | P0 |
 | FR-10.3 | `readDaily`：按 `YYYY-MM-DD` 读取某天日志；非法/未来日期拒绝，文件不存在返回空结果而非错误 | P0 |
-| FR-10.4 | `search`：入参含 `query`、`mode`（`keyword` / `semantic` / `hybrid`）、`scope`、`limit`、`sessionID`；出参含 `mode`、`degraded`、`hits[]` | P0 |
+| FR-10.4 | `search`：入参含 `query`、`mode`（`keyword` / `semantic` / `hybrid`）、`scope`、`sessionID`；用户搜索不传 `limit`、返回全部命中；出参含 `mode`、`degraded`、`hits[]` | P0 |
 | FR-10.5 | `hits[]` 固定包含 `path`、`lines`、`snippet`、`score`、`chunkID`、`source`，并可带 `date`、`heading`，为向量排序预留 | P0 |
 | FR-10.6 | 0.2.0 只实现 `keyword` 检索；请求 `semantic`/`hybrid` 时降级为 `keyword` 并置 `degraded: true`，不报错 | P0 |
 | FR-10.7 | 分块规则固定：`MEMORY.md` 按 `##` 分段，daily 按 `- ` 列表条目分段（新格式 `- HH:MM — `，兼容无时间戳的旧条目）；关键词与向量共用同一分块结果 | P0 |
@@ -225,7 +225,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-10.10 | 写入类 RPC（`appendDaily`、`consolidate`）在 0.2.0 不提供；后续实现时复用 `memory/store.ts` 的追加与原子写 | P1 |
 | FR-10.11 | 向量索引目录固定为 `<记忆根>/.index/`，索引 schema 带版本号与嵌入模型标识；0.2.0 不创建 | P2 |
 | FR-10.12 | 检索层以 `SearchProvider` / `EmbeddingProvider` 接口隔离；0.2.0 只有 `KeywordProvider` | P0 |
-| FR-10.13 | RPC 事件至少包含 `updated`（`{ path }`）与 `searchRequested`（对象数据：必填 `sessionID`，可选 `query`/`mode`/`scope`/`limit`/`error`）；事件数据必须为 object，不使用 `pattern`/`oneOf` 等宿主校验可能不兼容的关键字 | P0 |
+| FR-10.13 | RPC 事件至少包含 `updated`（`{ path }`）与 `searchRequested`（对象数据：必填 `sessionID`，可选 `query`/`mode`/`scope`/`error`）；事件数据必须为 object，不使用 `pattern`/`oneOf` 等宿主校验可能不兼容的关键字 | P0 |
 
 ### FR-11 TUI 插件（0.2.0）
 
@@ -234,7 +234,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-11.1 | 通过 `package.json` 的 `./tui` 导出 TUI 插件入口，使用 `@opencode/plugin/tui` 的 `Plugin.define({ id, setup })` 风格；仅作为 devDependency 使用类型，OpenTUI/Solid 由宿主提供（`peerDependencies` 均为可选） | P0 |
 | FR-11.2 | `setup` 自动订阅 RPC `searchRequested` 事件，返回 cleanup 取消订阅；只处理当前 TUI location 且当前会话匹配的事件，避免跨会话串数据 | P0 |
 | FR-11.3 | 通过 `context.ui.slot({ append: "session.panel" })` 注册带插件前缀的面板名（`project-memory.search`），收到事件后用 `context.ui.panel.open(name, { presentation: "panel" })` 打开当前会话侧面板 | P0 |
-| FR-11.4 | 面板只读展示内置搜索输入框、可选的 `mode`/`scope`/`limit`、loading/空结果/错误/`degraded` 降级提示与命中列表（路径:行号、heading/date、片段）；空参数 `/memory-search` 进入交互式搜索框模式并预设选项，不显示用法错误；数据经 `context.client.rpc(MemoryRpc).search(...)` 获取，不直接读写文件 | P0 |
+| FR-11.4 | 面板只读展示内置搜索输入框、可选的 `mode`/`scope`、loading/空结果/错误/`degraded` 降级提示与命中列表（路径:行号、heading/date、片段）；空参数 `/memory-search` 进入交互式搜索框模式并预设选项，不显示用法错误；数据经 `context.client.rpc(MemoryRpc).search(...)` 获取，不直接读写文件 | P0 |
 | FR-11.5 | 面板请求必须做序号竞态处理（旧响应不得覆盖新查询），并支持键盘编辑/切换字段（Tab、←/→ 选择选项、Enter 搜索）、上下移动/滚动/全屏/关闭，使用 `context.theme` 语义 token 适配主题 | P0 |
 | FR-11.6 | 0.2.0 TUI 面板只读，不提供写入、不注册本地 `/memory-search` 斜杠命令（搜索由服务端命令事件触发） | P1 |
 
@@ -303,8 +303,8 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | AC-19 | 0.2.0 断网运行 | 面板与关键词检索正常工作，无任何网络请求 |
 | AC-20 | 会话中让 AI 查找某条历史记录或约定 | AI 调用 `memory_search`，返回匹配的路径、行号与片段；`semantic`/`hybrid` 请求给出降级说明且仍返回关键词结果 |
 | AC-21 | 执行 `/memory-search deploy --scope=daily` 与无参数 `/memory-search` | 服务端仅发出 `searchRequested` 事件，不调用 `synthetic`/`prompt`、不触发模型回合；带查询词时 TUI/Desktop 打开搜索侧面板并展示匹配的 daily 路径、行号与片段；无参数时打开交互式搜索框并预设选项，不显示用法错误；非法参数显示错误 |
-| AC-22 | 在 TUI 当前会话执行 `/memory-search` 并输入关键词、切换模式/范围/上限 | 当前会话侧面板打开搜索框模式；Tab 切换字段、←/→ 选择模式/范围/上限、Enter 搜索，显示 loading、结果/空结果/错误/降级提示与片段；键盘可移动/滚动/关闭；旧查询响应不覆盖新查询；其他会话的事件不会污染当前面板 |
-| AC-23 | Desktop 当前打开其他会话时执行 `/memory-search` | Desktop 订阅事件后打开事件所属会话的「项目记忆」面板，切到搜索页并预设查询/模式/范围/上限后展示结果；空查询时停在可编辑搜索页等待输入，不报错；错误事件只显示错误，仍只使用 `server-rpc` |
+| AC-22 | 在 TUI 当前会话执行 `/memory-search` 并输入关键词、切换模式/范围 | 当前会话侧面板打开搜索框模式；Tab 切换字段、←/→ 选择模式/范围、Enter 搜索（不限制条数），显示 loading、结果/空结果/错误/降级提示与片段；键盘可移动/滚动/关闭；旧查询响应不覆盖新查询；其他会话的事件不会污染当前面板 |
+| AC-23 | Desktop 当前打开其他会话时执行 `/memory-search` | Desktop 订阅事件后打开事件所属会话的「项目记忆」面板，切到搜索页并预设查询/模式/范围后展示结果（不传 limit，返回全部命中）；空查询时停在可编辑搜索页等待输入，不报错；错误事件只显示错误，仍只使用 `server-rpc` |
 
 ---
 

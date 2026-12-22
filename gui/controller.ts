@@ -164,7 +164,6 @@ function createController(deps: GuiControllerDeps): GuiController {
     query?: string
     mode?: GuiSearchMode
     scope?: GuiSearchScope
-    limit?: number
     directory?: string
   }): void {
     const sessionID = state.session
@@ -179,19 +178,14 @@ function createController(deps: GuiControllerDeps): GuiController {
 
     const mode = overrides?.mode ?? state.search.mode
     const scope = overrides?.scope ?? state.search.scope
-    const limit = overrides?.limit ?? state.search.limit ?? 20
     const dir = overrides?.directory ?? directory
     const seq = ++searchSeq
-    state = controllerStateLib.applySearchStarted(state, { query, mode, scope, limit })
+    state = controllerStateLib.applySearchStarted(state, { query, mode, scope })
     deps.fire()
 
     deps.spawn(async () => {
       try {
-        const res = await deps.rpc(
-          "search",
-          { sessionID, query, mode, scope, limit },
-          rpcOptions(dir),
-        )
+        const res = await deps.rpc("search", { sessionID, query, mode, scope }, rpcOptions(dir))
         if (seq !== searchSeq || state.session !== sessionID) return
         if (controllerStateLib.isRpcOk(res)) {
           state = controllerStateLib.applySearchSuccess(state, controllerStateLib.rpcOutput(res))
@@ -233,20 +227,18 @@ function createController(deps: GuiControllerDeps): GuiController {
     if (query === "") {
       // 空参数命令打开交互式搜索：清空输入框并预设选项，等待用户输入后再搜索。
       deps.queryEditor.SetText("")
-      state = controllerStateLib.applySearchEdit(state, event.mode, event.scope, event.limit)
+      state = controllerStateLib.applySearchEdit(state, event.mode, event.scope)
       deps.fire()
       return
     }
     state = controllerStateLib.setTab(state, "search")
     state = controllerStateLib.setSearchMode(state, event.mode)
     state = controllerStateLib.setSearchScope(state, event.scope)
-    state = controllerStateLib.setSearchLimit(state, event.limit)
     deps.queryEditor.SetText(query)
     runSearch({
       query,
       mode: event.mode,
       scope: event.scope,
-      limit: event.limit,
       directory: dir,
     })
   }

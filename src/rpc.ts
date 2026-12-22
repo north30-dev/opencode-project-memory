@@ -51,7 +51,6 @@ export type SearchRequestedEvent = {
   readonly query?: string
   readonly mode?: SearchMode
   readonly scope?: SearchScope
-  readonly limit?: number
   readonly error?: string
 }
 
@@ -133,7 +132,6 @@ export const MemoryRpc = Rpc.define({
           query: { type: "string", minLength: 1 },
           mode: { type: "string", enum: MODES },
           scope: { type: "string", enum: SCOPES },
-          limit: { type: "number" },
         },
         required: ["sessionID", "query"],
         additionalProperties: false,
@@ -185,7 +183,6 @@ export const MemoryRpc = Rpc.define({
           query: { type: "string" },
           mode: { type: "string", enum: MODES },
           scope: { type: "string", enum: SCOPES },
-          limit: { type: "number" },
           error: { type: "string" },
         },
         required: ["sessionID"],
@@ -271,7 +268,7 @@ export async function registerMemoryRpc(
       }
     },
 
-    // search：按查询词检索记忆，默认 keyword/all，limit 由检索层归一化。
+    // search：按查询词检索记忆，默认 keyword/all；用户搜索不传 limit，返回全部命中。
     search: async (rawInput, context) => {
       const sessionID = readStringField(rawInput, "sessionID")
       if (sessionID === undefined) {
@@ -293,10 +290,6 @@ export async function registerMemoryRpc(
         return context.error("invalid_input", "scope 无效", { field: "scope" })
       }
       const scope = rawScope ?? "all"
-      const limit = readOptionalNumber(rawInput, "limit")
-      if (limit === "invalid") {
-        return context.error("invalid_input", "limit 必须是数字", { field: "limit" })
-      }
 
       const paths = await getPaths(sessionID)
       if (!paths) {
@@ -304,12 +297,7 @@ export async function registerMemoryRpc(
       }
 
       try {
-        const output = await searchMemory(paths, {
-          query,
-          mode,
-          scope,
-          ...(limit === undefined ? {} : { limit }),
-        })
+        const output = await searchMemory(paths, { query, mode, scope })
         log.debug(
           `rpc search session=${sessionID} mode=${mode} scope=${scope} hits=${output.hits.length}`,
         )
@@ -380,13 +368,4 @@ function readEnumField<T extends string>(
   return typeof value === "string" && (allowed as readonly string[]).includes(value)
     ? (value as T)
     : "invalid"
-}
-
-/** 读取可选数字字段：缺省返回 undefined；非有限数字返回 "invalid"。 */
-function readOptionalNumber(input: unknown, field: string): number | undefined | "invalid" {
-  if (typeof input !== "object" || input === null) return undefined
-  const record = input as Record<string, unknown>
-  if (!(field in record) || record[field] === undefined) return undefined
-  const value = record[field]
-  return typeof value === "number" && Number.isFinite(value) ? value : "invalid"
 }

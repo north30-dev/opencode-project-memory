@@ -14,10 +14,9 @@ import { keywordProvider } from "./keyword.ts"
 import type { MemoryChunk, SearchMode, SearchOutput, SearchScope } from "./types.ts"
 
 const DAILY_FILE_PATTERN = /^(\d{4}-\d{2}-\d{2})\.md$/
-const DEFAULT_LIMIT = 20
 const MAX_LIMIT = 100
 
-/** 检索请求参数；未提供时使用 keyword / all / 默认条数。 */
+/** 检索请求参数；未提供 limit 时不限制返回条数，仅 AI 工具调用会传 limit。 */
 export interface SearchRequest {
   readonly query: string
   readonly mode?: SearchMode
@@ -25,11 +24,11 @@ export interface SearchRequest {
   readonly limit?: number
 }
 
-/** 归一化 limit：非法或非正数回落默认值，超过上限则截断。 */
-function resolveLimit(limit: number | undefined): number {
-  if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_LIMIT
+/** 归一化 limit：缺省/非法/非正数视为不限制；超过上限则截断。 */
+function resolveLimit(limit: number | undefined): number | undefined {
+  if (limit === undefined || !Number.isFinite(limit)) return undefined
   const floored = Math.floor(limit)
-  if (floored <= 0) return DEFAULT_LIMIT
+  if (floored <= 0) return undefined
   return Math.min(floored, MAX_LIMIT)
 }
 

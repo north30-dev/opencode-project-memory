@@ -351,7 +351,7 @@ export default plugin
 
 > 工具名 `append`/`search` + 命名空间 `memory` → 直接调用名为 `memory_append`/`memory_search`，Code Mode 下为 `tools.memory.append(...)` / `tools.memory.search(...)`。
 >
-> `memory_search` 与 RPC `search` 共用 `searchMemory()`：入参 `query`（必填）、`mode`（默认 `keyword`）、`scope`（默认 `all`）、`limit`（默认 10、上限 50，超出截断，非正整数拒绝）；输出由 `formatSearchResults()` 转成紧凑文本（路径:行号 [标题/日期] + 缩进片段），降级时附加说明；不接受路径参数，项目根由 `tool.sessionID` 解析；读写失败返回错误文案不抛异常。
+> `memory_search` 与 RPC `search` 共用 `searchMemory()`：工具入参 `query`（必填）、`mode`（默认 `keyword`）、`scope`（默认 `all`）、`limit`（**必填**正整数，上限 50，超出截断，缺失/非正整数拒绝）；用户经 RPC `search` 检索不传 `limit`、返回全部命中（用户界面不提供数量限制）。输出由 `formatSearchResults()` 转成紧凑文本（路径:行号 [标题/日期] + 缩进片段），降级时附加说明；不接受路径参数，项目根由 `tool.sessionID` 解析；读写失败返回错误文案不抛异常。
 >
 > `ctx` 没有 `log` 方法（已核对 `@opencode/plugin@2.5.1` 类型），日志统一走 `src/log.ts`，由 `OPENCODE_PROJECT_MEMORY_DEBUG=1` 打开 debug。
 >
@@ -441,7 +441,6 @@ export const MemoryRpc = Rpc.define({
           query: { type: "string", minLength: 1 },
           mode: { type: "string", enum: ["keyword", "semantic", "hybrid"] },
           scope: { type: "string", enum: ["all", "memory", "daily"] },
-          limit: { type: "number" },
         },
         required: ["sessionID", "query"],
         additionalProperties: false,
@@ -484,7 +483,6 @@ export const MemoryRpc = Rpc.define({
           query: { type: "string" },
           mode: { type: "string", enum: ["keyword", "semantic", "hybrid"] },
           scope: { type: "string", enum: ["all", "memory", "daily"] },
-          limit: { type: "number" },
           error: { type: "string" },
         },
         required: ["sessionID"],
@@ -530,7 +528,7 @@ export async function registerMemoryRpc(
 - 实测发现：服务端 RPC 成功响应的 HTTP body 会把 handler 返回值包在 `{ output: ... }` 中（GUI `Server.RpcAsync` 的 `json` 即该 body），GUI 侧必须经 `rpcOutput()` 解包，兼容 `{ output }`、`{ data: { output } }` 与未包装；
 - `search` 的 `mode`/`degraded`/`score`/`chunkID` 从第一版就存在，向量阶段只换 provider；
 - `registration.events.emit(...)` 已暴露为 `registerMemoryRpc` 返回句柄的 `events.emit`：`searchRequested` 用于 `/memory-search` 事件桥接，`updated` 可在后续写操作后通知客户端刷新；
-- 事件数据必须是 object（不能用 scalar/null）；`searchRequested` 成功时带 `sessionID/query/mode/scope/limit`，解析/发送失败时至少带 `sessionID` 与 `error`；
+- 事件数据必须是 object（不能用 scalar/null）；`searchRequested` 成功时带 `sessionID/query/mode/scope`（空查询省略 `query`），解析/发送失败时至少带 `sessionID` 与 `error`；用户搜索事件不带 `limit`；
 - 事件 schema 同样不用 `pattern`/`oneOf` 等宿主校验可能不兼容的关键字；字符归一化在客户端控制器里完成；
 - `cleanup` 中调用 `registration.dispose()`；`ctx.rpc` 不可用（旧版服务端）时记录 warn 并跳过注册，注入/工具仍可用，`/memory-search` 仍注册但发送时记录警告、不会回退到 `synthetic`；
 - RPC id 与插件 id 解耦：插件 id 是 `project.memory`，RPC id 是 `project-memory`（GUI `plugin.toml` 的 id 同名）。
@@ -560,7 +558,7 @@ export interface SearchHit {
 
 export interface SearchProvider {
   readonly id: "keyword" | "semantic" | "hybrid"
-  search(chunks: readonly MemoryChunk[], query: string, limit: number): Promise<SearchHit[]>
+  search(chunks: readonly MemoryChunk[], query: string, limit?: number): Promise<SearchHit[]>
 }
 ```
 
@@ -577,7 +575,7 @@ export interface SearchProvider {
 2. 标题命中权重 3，正文命中权重 1（按出现次数计）；多个词全部命中时整体得分 ×2；
 3. 同分时 recent daily 优先（`date` 倒序），再按路径与起始行号稳定排序；
 4. `snippet` 取块内命中行前后各一行（daily 每条即一块，因此 snippet 就是该条目行）；`lines` 为分块行号范围；
-5. `limit` 默认 20、上限 100，非法值回落默认值。
+5. `limit` 仅用于 AI 工具 `memory_search`（必填、上限 50）与检索层上限（100）；用户 RPC 搜索不传 `limit`，返回全部命中。
 
 选择与降级（与 FR-10.6 / AC-16 一致：请求 semantic/hybrid 时返回**关键词结果**并置 `degraded: true`）：
 
@@ -690,11 +688,11 @@ module.exports = plugin.defineWindow((ctx) => {
 - 响应式布局基于 `props.width`：根容器与行/列/文本设 `minW: 0, shrink: true`，路径 `truncate`、片段 `wrap`；`width < 500` 时每日日志日期列表改为顶部换行排列、内容区独占宽度，`width < 520` 隐藏头部项目根路径，`width < 360` 搜索按钮只留图标；
 - 搜索结果高亮由 `gui/state.ts` 的 `highlightSegments(snippet, search.query)` 切分（大小写不敏感、长词优先），用 `ui.rich` 渲染（命中片段 `accent` + 粗体）；
 - 切换 `mode`/`scope` 时若输入框有查询词，立即以新条件重新搜索（旧在途响应按 `searchSeq` 丢弃）；输入框为空时只更新选择状态，不发请求；
-- `gui/init.ts` 在 `defineWindow` 中调用 `Server.OnEvent("rpc.project-memory.searchRequested").Connect(...)` 自动订阅搜索事件（连接随窗口半区停止自动结束，不新增 capability）；`gui/state.ts` 的 `parseSearchEvent` 归一化事件数据（`sessionID` 必填，其余字段保守回落，`limit` 截断到 50）；
+- `gui/init.ts` 在 `defineWindow` 中调用 `Server.OnEvent("rpc.project-memory.searchRequested").Connect(...)` 自动订阅搜索事件（连接随窗口半区停止自动结束，不新增 capability）；`gui/state.ts` 的 `parseSearchEvent` 归一化事件数据（`sessionID` 必填，其余字段保守回落）；
 - 事件到达时 `controller.actions.searchRequested(event, event.directory)`：
-  - 若事件会话已是当前绑定会话：错误事件切到搜索页并调用 `applySearchRejected` 展示错误、清空旧结果；空查询事件清空输入框、预设 `mode/scope/limit` 并调用 `applySearchEdit` 停在可编辑搜索页（不报错、不发起搜索）；非空查询事件设置 `tab=search`、`mode/scope/limit`、`queryEditor.SetText(query)`，再以显式参数调用 `runSearch()`（新请求递增 `searchSeq` 丢弃在途旧响应）；
+  - 若事件会话已是当前绑定会话：错误事件切到搜索页并调用 `applySearchRejected` 展示错误、清空旧结果；空查询事件清空输入框、预设 `mode/scope` 并调用 `applySearchEdit` 停在可编辑搜索页（不报错、不发起搜索）；非空查询事件设置 `tab=search`、`mode/scope`、`queryEditor.SetText(query)`，再以显式参数调用 `runSearch()`（新请求递增 `searchSeq` 丢弃在途旧响应）；
   - 若事件属于其他会话：暂存 `pendingSearch`，不污染当前面板；调用 `Layout.OpenPanel("main", { sessionId: event.data.sessionID })` 打开目标会话面板，待其 `render(sessionID, directory)` 绑定后消费暂存事件并按该面板的 `directory` 发起搜索；若之后切到其他会话则丢弃该暂存；
-- GUI 搜索状态新增 `limit`（默认 20；事件预设使用命令解析的 limit），搜索 RPC 携带实际 `limit`；状态函数 `applySearchRejected` 负责事件拒绝态，`applySearchEdit` 负责空查询交互态。
+- GUI 搜索状态只保留 `query/mode/scope`（用户搜索不限制条数，不传 `limit`）；状态函数 `applySearchRejected` 负责事件拒绝态，`applySearchEdit` 负责空查询交互态。
 
 ---
 
@@ -721,9 +719,9 @@ export default Plugin.define({
 - `setup` 自动订阅 `context.client.rpc(MemoryRpc).events.on("searchRequested", handler)`，返回 cleanup 取消订阅并注销 slot、调用 `controller.dispose()` 使在途响应失效；
 - 只处理 `event.location.directory` 与当前 `context.location` 一致（若当前 location 已知）且 `context.ui.router.current()` 为 `session` 路由、其 `sessionID === event.data.sessionID`、且 `context.data.session.get(sessionID)` 存在的事件；不匹配的事件直接忽略，避免把其他会话的搜索套到当前面板；
 - `session.panel` 槽位用 `<Show when={panel.name === "project-memory.search"}>` 决定是否渲染；收到有效事件后 `context.ui.panel.open("project-memory.search", { presentation: "panel" })`；面板名称带插件前缀；
-- `src/tui/state.ts` 不依赖 Solid/OpenTUI：`parseTuiSearchEvent` 归一化事件（`limit` 截断到 50）；`createTuiSearchController` 维护请求序号，旧响应/`dispose` 后的响应丢弃；错误事件不调用 RPC，直接进入错误态；空查询事件进入 `editing` 交互态（预设选项但不发请求），由 `setQuery`/`setMode`/`setScope`/`setLimit`/`submit` 驱动搜索；已有搜索态下切换选项按新参数重跑；`retry()` 重试最近请求；`selectPrev/Next` 更新选中项；
+- `src/tui/state.ts` 不依赖 Solid/OpenTUI：`parseTuiSearchEvent` 归一化事件；`createTuiSearchController` 维护请求序号，旧响应/`dispose` 后的响应丢弃；错误事件不调用 RPC，直接进入错误态；空查询事件进入 `editing` 交互态（预设选项但不发请求），由 `setQuery`/`setMode`/`setScope`/`submit` 驱动搜索；已有搜索态下切换选项按新参数重跑；`retry()` 重试最近请求；`selectPrev/Next` 更新选中项；
 - 面板调用 `context.client.rpc(MemoryRpc).search(input, options)`，返回值为已解包的 handler output（错误以 `{ type, message }` 抛出，由控制器转为错误文案）；`options.location` 传 `{ directory }`（按 `@opencode/client` 2.6.6 的 `RpcCallOptions`）；不使用 `Server.RpcAsync` 的 `{ output }` envelope；
-- 页面显示标题、内置 `<input>` 搜索框、可选的 `mode`/`scope`/`limit` 选项、loading/空结果/错误、`degraded` 降级提示、命中卡片（`path:lines`、heading/date、snippet）；使用 `context.theme` 语义 token（`text.*`、`background.raised.base`、`border.base`、`hue.accent`、`feedback.*`）；
+- 页面显示标题、内置 `<input>` 搜索框、可选的 `mode`/`scope` 选项、loading/空结果/错误、`degraded` 降级提示、命中卡片（`path:lines`、heading/date、snippet）；使用 `context.theme` 语义 token（`text.*`、`background.raised.base`、`border.base`、`hue.accent`、`feedback.*`）；
 - 空参数 `/memory-search` 事件进入 `editing` 态并自动聚焦搜索框；面板用 `context.keymap.layer`（`mode: "global"`、高优先级）提供 Tab 切换字段、←/→ 循环选项、Enter 提交搜索，结果区提供上/下（`up`/`down`、`k`/`j`）、`pageup`/`pagedown` 滚动、`r` 重试、`/` 回到编辑、`f` 全屏、`esc`/`q` 关闭；选项行也可鼠标点击；`scrollbox` 的 `ref` + `scrollChildIntoView` 跟随选中项，顶部提供可点击的全屏/关闭文本；快捷键层随面板关闭自动移除；
 - 不注册 TUI 本地 `/memory-search` 斜杠命令，搜索只由服务端命令事件触发；不读写文件、无网络调用。
 
@@ -796,10 +794,11 @@ export default Plugin.define({
 ```text
 1. parseSearchCommand(prompt.text)：
    - 关键词为剩余文本（可空）
-   - 可选 --scope=all|memory|daily（默认 all）、--mode=keyword|semantic|hybrid（默认 keyword）、--limit=N（默认 10，上限 50）
-   - 空查询返回成功且 query=""（进入交互式搜索框模式）；非法 scope/mode/limit 返回明确提示
+   - 可选 --scope=all|memory|daily（默认 all）、--mode=keyword|semantic|hybrid（默认 keyword）
+   - 用户搜索不限制返回条数，不接受 --limit（limit 仅用于 AI 的 memory_search 工具且必填）
+   - 空查询返回成功且 query=""（进入交互式搜索框模式）；非法 scope/mode 或传入 --limit 返回明确提示
 2. 解析失败 → events.emit("searchRequested", { sessionID, error: message })
-3. 解析成功 → events.emit("searchRequested", { sessionID, ...(query ? { query } : {}), mode, scope, limit })
+3. 解析成功 → events.emit("searchRequested", { sessionID, ...(query ? { query } : {}), mode, scope })
 4. emit 抛异常 → 记录 error 日志，并尝试再发仅含 { sessionID, error: "搜索失败：..." } 的事件；
    旧版宿主无 ctx.rpc 时记录 warn 并跳过；不调用 ctx.session.synthetic / ctx.session.prompt
 ```
@@ -822,12 +821,12 @@ cleanup() → abort 订阅并清空所有缓存
   ├─ Layout.OpenPanel("main")
   ├─ 首次渲染：state = idle，task.spawn(load(sessionId))
   ├─ RPC overview → 渲染 MEMORY.md + daily 列表
-  └─ 用户搜索 → RPC search({ sessionID, query, mode, scope, limit })
+  └─ 用户搜索 → RPC search({ sessionID, query, mode, scope })（不传 limit，返回全部命中）
         ├─ keyword → chunk + 打分 → hits[]
         └─ semantic/hybrid（未启用）→ 降级 keyword，degraded=true
 
 /memory-search 事件（TUI 与 Desktop 共用同一事件）
-  ├─ 服务端 events.emit("searchRequested", { sessionID, query?, mode?, scope?, limit?, error? })
+  ├─ 服务端 events.emit("searchRequested", { sessionID, query?, mode?, scope?, error? })
   ├─ TUI：只接受当前 location + 当前会话事件 → 打开 session.panel → client.rpc.search
   └─ Desktop：Server.OnEvent → 控制器（当前会话立即应用 / 其他会话暂存待 render）→ UI 可打开目标会话 → RpcAsync search
 
@@ -1172,7 +1171,7 @@ jobs:
 | `chunkMemory` / `chunkDaily` | 按 `##` 分段、按条目分段、空文件、标题边界、行号正确 |
 | `keywordSearch` | 标题加权、多词、大小写、日期倒序同分、snippet、limit |
 | `formatSearchResults` | 无结果、降级说明、路径/行号/标题/日期、多行缩进片段、空片段 |
-| `parseSearchCommand` / `/memory-search` | 默认参数、flags、上限截断、空查询（含仅选项）返回交互模式、非法参数；命令只发 `searchRequested` 事件（成功/错误/发送失败 fallback），明确断言不调用 `synthetic`/`prompt` |
+| `parseSearchCommand` / `/memory-search` | 默认参数、flags、拒绝 `--limit`、空查询（含仅选项）返回交互模式、非法参数；命令只发 `searchRequested` 事件（成功/错误/发送失败 fallback），明确断言不调用 `synthetic`/`prompt` |
 | `tui/state` 纯函数/控制器 | 事件解析归一化、成功/降级/异常、旧响应丢弃、事件错误不发 RPC、空查询编辑态与选项预设、编辑态切换选项不搜索/结果态重跑、retry、选中移动越界、dispose 丢弃在途响应、行号/标题格式化 |
 | `searchMemory` | keyword 正常；semantic/hybrid 在 0.2.0 降级并置 `degraded` |
 | `gui/state` 纯函数 | overview/search 响应 → 视图状态、错误态、空态 |
@@ -1189,8 +1188,8 @@ jobs:
 - `MEMORY.md` 不存在时注入引导文本；
 - `memory_append` 创建目录与文件、格式正确；
 - `target="memory"` 被拒绝；
-- `memory_search`：正常搜索返回路径/行号/片段，`scope`/`limit` 生效，`semantic`/`hybrid` 降级并说明，空/非法参数报错，路径解析失败与读取失败不抛异常；
-- 假 `ctx.rpc.register` 捕获 RPC 实现与事件发送器：直接调用 `overview` / `readDaily` / `search`（路径解析、缺文件、非法日期、降级、limit 生效），并验证 `events.emit("searchRequested", ...)` 透传；
+- `memory_search`：正常搜索返回路径/行号/片段，`scope`/`limit` 生效且 `limit` 必填（缺失/非正整数拒绝），`semantic`/`hybrid` 降级并说明，空/非法参数报错，路径解析失败与读取失败不抛异常；
+- 假 `ctx.rpc.register` 捕获 RPC 实现与事件发送器：直接调用 `overview` / `readDaily` / `search`（路径解析、缺文件、非法日期、降级、不传 limit 返回全部命中），并验证 `events.emit("searchRequested", ...)` 透传；
 - `test/gui-controller.test.ts` 额外覆盖 Desktop 事件：当前会话事件预设查询/参数并搜索、错误事件展示、其他会话事件暂存到 render、切换会话丢弃暂存、新事件取消在途旧响应。
 
 ### 11.3 TUI 与 GUI 检查

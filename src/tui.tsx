@@ -2,7 +2,7 @@
  * TUI 插件入口（package.json 的 `./tui` 导出）。
  *
  * 负责自动订阅 `project-memory` RPC 的 `searchRequested` 事件，在事件属于当前会话时
- * 打开 `session.panel` 侧面板。面板内置搜索框与模式/范围/上限选择；空参数命令进入
+ * 打开 `session.panel` 侧面板。面板内置搜索框与模式/范围选择；空参数命令进入
  * 交互式编辑态，带查询词则直接展示结果。面板只读，不直接访问文件系统，
  * 所有数据都经宿主生成的 OpenCode client 回到服务端。
  */
@@ -18,7 +18,6 @@ import {
   formatTuiLines,
   initialTuiSearchState,
   parseTuiSearchEvent,
-  TUI_SEARCH_LIMITS,
   TUI_SEARCH_MODES,
   TUI_SEARCH_PANEL_NAME,
   TUI_SEARCH_SCOPES,
@@ -26,8 +25,8 @@ import {
 import type { TuiSearchController, TuiSearchState } from "./tui/state.ts"
 
 /** 面板内键盘焦点区域：结果区、查询框或三个选项字段。 */
-type SearchFocus = "panel" | "query" | "mode" | "scope" | "limit"
-const FOCUS_ORDER: readonly SearchFocus[] = ["panel", "query", "mode", "scope", "limit"]
+type SearchFocus = "panel" | "query" | "mode" | "scope"
+const FOCUS_ORDER: readonly SearchFocus[] = ["panel", "query", "mode", "scope"]
 
 /** 在数组中循环取下一个值；空数组返回原值。 */
 function cycleValue<T>(values: readonly T[], current: T, delta: number): T {
@@ -96,26 +95,18 @@ export default Plugin.define({
         setFocusArea(cycleValue(FOCUS_ORDER, focusArea(), 1))
       }
 
-      const cycleOption = (field: "mode" | "scope" | "limit", delta: number) => {
+      const cycleOption = (field: "mode" | "scope", delta: number) => {
         const current = state()
         if (field === "mode") {
           controller.setMode(cycleValue(TUI_SEARCH_MODES, current.mode, delta))
-        } else if (field === "scope") {
-          controller.setScope(cycleValue(TUI_SEARCH_SCOPES, current.scope, delta))
         } else {
-          controller.setLimit(cycleValue(limitOptions(), current.limit, delta))
+          controller.setScope(cycleValue(TUI_SEARCH_SCOPES, current.scope, delta))
         }
-      }
-
-      const limitOptions = () => {
-        const values = new Set<number>(TUI_SEARCH_LIMITS)
-        values.add(state().limit)
-        return [...values].sort((left, right) => left - right)
       }
 
       const optionRow = <T extends string | number>(
         label: string,
-        field: "mode" | "scope" | "limit",
+        field: "mode" | "scope",
         options: readonly T[],
         current: T,
         onSelect: (value: T) => void,
@@ -159,7 +150,7 @@ export default Plugin.define({
             run: () => props.panel.close(),
           },
         ]
-        if (focus === "mode" || focus === "scope" || focus === "limit") {
+        if (focus === "mode" || focus === "scope") {
           commands.push(
             {
               id: "project.memory.search.option-prev",
@@ -262,7 +253,7 @@ export default Plugin.define({
         if (focus === "query") {
           return "输入关键词 · Enter 搜索 · Tab 切换字段 · Esc 关闭"
         }
-        if (focus === "mode" || focus === "scope" || focus === "limit") {
+        if (focus === "mode" || focus === "scope") {
           return "←/→ 选择 · Enter 搜索 · Tab 切换字段 · Esc 关闭"
         }
         if (state().status === "ready") {
@@ -338,9 +329,6 @@ export default Plugin.define({
             )}
             {optionRow<SearchScope>("范围", "scope", TUI_SEARCH_SCOPES, state().scope, (value) =>
               controller.setScope(value),
-            )}
-            {optionRow<number>("上限", "limit", limitOptions(), state().limit, (value) =>
-              controller.setLimit(value),
             )}
           </Show>
 

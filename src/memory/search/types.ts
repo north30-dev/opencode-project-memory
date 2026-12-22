@@ -43,7 +43,8 @@ export interface SearchHit {
 /** 检索提供者接口：后续向量/混合检索按此扩展，调用方只依赖接口。 */
 export interface SearchProvider {
   readonly id: SearchMode
-  search(chunks: readonly MemoryChunk[], query: string, limit: number): Promise<SearchHit[]>
+  /** limit 未提供时不限制返回条数（用户界面检索）；AI 工具调用必须传入 limit。 */
+  search(chunks: readonly MemoryChunk[], query: string, limit?: number): Promise<SearchHit[]>
 }
 
 /** 向量阶段预留：0.2.0 不实现，不引入任何嵌入依赖。 */

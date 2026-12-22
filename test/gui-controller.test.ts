@@ -36,7 +36,6 @@ interface ControllerState {
     query: string
     mode: "keyword" | "semantic" | "hybrid"
     scope: "all" | "memory" | "daily"
-    limit: number
     degraded: boolean
     hits: Array<{ path: string; chunkID: string; snippet: string }>
     error: string
@@ -58,7 +57,6 @@ interface Controller {
         query: string
         mode: "keyword" | "semantic" | "hybrid"
         scope: "all" | "memory" | "daily"
-        limit: number
         error: string
       },
       directory?: string,
@@ -453,7 +451,6 @@ describe("gui controller", () => {
         query: " deploy ",
         mode: "semantic",
         scope: "daily",
-        limit: 3,
         error: "",
       },
       "/repo",
@@ -465,7 +462,6 @@ describe("gui controller", () => {
       query: "deploy",
       mode: "semantic",
       scope: "daily",
-      limit: 3,
       status: "loading",
     })
     expect(harness.calls.find((call) => call.method === "search")).toEqual({
@@ -475,7 +471,6 @@ describe("gui controller", () => {
         query: "deploy",
         mode: "semantic",
         scope: "daily",
-        limit: 3,
       },
       options: { directory: "/repo" },
     })
@@ -510,7 +505,6 @@ describe("gui controller", () => {
         query: "",
         mode: "keyword",
         scope: "all",
-        limit: 10,
         error: "用法：/memory-search <关键词>",
       },
       "/repo",
@@ -545,7 +539,6 @@ describe("gui controller", () => {
         query: "",
         mode: "hybrid",
         scope: "daily",
-        limit: 20,
         error: "",
       },
       "/repo",
@@ -559,7 +552,6 @@ describe("gui controller", () => {
       query: "",
       mode: "hybrid",
       scope: "daily",
-      limit: 20,
       degraded: false,
       hits: [],
       error: "",
@@ -591,7 +583,6 @@ describe("gui controller", () => {
         query: "deploy",
         mode: "keyword",
         scope: "memory",
-        limit: 5,
         error: "",
       },
       "/other",
@@ -613,7 +604,6 @@ describe("gui controller", () => {
         query: "deploy",
         mode: "keyword",
         scope: "memory",
-        limit: 5,
       },
       options: { directory: "/other" },
     })
@@ -640,7 +630,6 @@ describe("gui controller", () => {
         query: "deploy",
         mode: "keyword",
         scope: "all",
-        limit: 10,
         error: "",
       },
       "/other",
@@ -681,7 +670,6 @@ describe("gui controller", () => {
       query: "new",
       mode: "keyword",
       scope: "daily",
-      limit: 2,
       error: "",
     })
     expect(harness.controller.getState().search.query).toBe("new")

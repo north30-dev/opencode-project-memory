@@ -41,7 +41,6 @@ interface GuiState {
     query: string
     mode: "keyword" | "semantic" | "hybrid"
     scope: "all" | "memory" | "daily"
-    limit: number
     degraded: boolean
     hits: SearchHit[]
     error: string
@@ -63,7 +62,6 @@ interface StateModule {
       query: string
       mode: "keyword" | "semantic" | "hybrid"
       scope: "all" | "memory" | "daily"
-      limit?: number
     },
   ): GuiState
   applySearchSuccess(state: GuiState, raw: unknown): GuiState
@@ -75,7 +73,6 @@ interface StateModule {
         query: string
         mode: "keyword" | "semantic" | "hybrid"
         scope: "all" | "memory" | "daily"
-        limit: number
         error: string
       }
     | undefined
@@ -83,7 +80,6 @@ interface StateModule {
   setTab(state: GuiState, tab: "memory" | "daily" | "search"): GuiState
   setSearchMode(state: GuiState, mode: "keyword" | "semantic" | "hybrid"): GuiState
   setSearchScope(state: GuiState, scope: "all" | "memory" | "daily"): GuiState
-  setSearchLimit(state: GuiState, limit: number): GuiState
   parseRpcError(response: unknown): string
   isRpcOk(response: unknown): boolean
   rpcOutput(response: unknown): unknown
@@ -339,14 +335,12 @@ describe("gui state", () => {
         query: " deploy ",
         mode: "semantic",
         scope: "daily",
-        limit: 999,
       }),
     ).toEqual({
       sessionID: "s1",
       query: "deploy",
       mode: "semantic",
       scope: "daily",
-      limit: 50,
       error: "",
     })
     expect(
@@ -354,14 +348,12 @@ describe("gui state", () => {
         sessionID: "s1",
         mode: "weird",
         scope: "weird",
-        limit: -1,
       }),
     ).toEqual({
       sessionID: "s1",
       query: "",
       mode: "keyword",
       scope: "all",
-      limit: 10,
       error: "",
     })
     expect(state.parseSearchEvent({ sessionID: "s1", error: "用法" })).toEqual({
@@ -369,7 +361,6 @@ describe("gui state", () => {
       query: "",
       mode: "keyword",
       scope: "all",
-      limit: 10,
       error: "用法",
     })
   })
@@ -381,6 +372,5 @@ describe("gui state", () => {
     expect(rejected.search.status).toBe("error")
     expect(rejected.search.error).toBe("scope 无效")
     expect(rejected.search.hits).toEqual([])
-    expect(state.setSearchLimit(loaded, 3).search.limit).toBe(3)
   })
 })

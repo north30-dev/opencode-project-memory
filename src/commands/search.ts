@@ -1,5 +1,5 @@
 /**
- * `/memory-search` 命令：解析查询词与 `--scope/--mode/--limit` 选项，
+ * `/memory-search` 命令：解析查询词与 `--scope/--mode` 选项，
  * 通过 RPC `searchRequested` 事件把请求桥接给已订阅的 TUI/Desktop 客户端，
  * 由客户端打开记忆面板并调用 `search` RPC 展示结果。
  *
@@ -14,8 +14,6 @@ import type { MemoryRpcEvents, SearchRequestedEvent } from "../rpc.ts"
 
 const MODES: readonly SearchMode[] = ["keyword", "semantic", "hybrid"]
 const SCOPES: readonly SearchScope[] = ["all", "memory", "daily"]
-const DEFAULT_LIMIT = 10
-const MAX_LIMIT = 50
 
 /** 命令解析结果：成功返回规范化参数，失败返回给用户看的错误文案。 */
 export type ParsedSearchCommand =
@@ -24,12 +22,12 @@ export type ParsedSearchCommand =
       readonly query: string
       readonly mode: SearchMode
       readonly scope: SearchScope
-      readonly limit: number
     }
   | { readonly ok: false; readonly message: string }
 
 /**
- * 解析 `/memory-search <query> [--scope=...] [--mode=...] [--limit=N]`。
+ * 解析 `/memory-search <query> [--scope=...] [--mode=...]`。
+ * 用户搜索不限制返回条数，因此不接受 `--limit`（limit 仅用于 AI 的 memory_search 工具）。
  * 允许空查询：返回 `ok: true` 且 `query` 为空，由客户端打开交互式搜索框模式；
  * 仅当选项非法时返回错误提示。
  */
@@ -37,39 +35,32 @@ export function parseSearchCommand(text: string): ParsedSearchCommand {
   let query = text
   let mode: SearchMode = "keyword"
   let scope: SearchScope = "all"
-  let limit = DEFAULT_LIMIT
   let failure: string | undefined
 
-  query = query.replace(
-    /(?:^|\s)--(scope|mode|limit)=(\S+)/g,
-    (_match, key: string, value: string) => {
-      if (key === "mode") {
-        if (!(MODES as readonly string[]).includes(value)) {
-          failure ??= `mode 无效：${value}，应为 keyword、semantic 或 hybrid`
-        } else {
-          mode = value as SearchMode
-        }
-      } else if (key === "scope") {
-        if (!(SCOPES as readonly string[]).includes(value)) {
-          failure ??= `scope 无效：${value}，应为 all、memory 或 daily`
-        } else {
-          scope = value as SearchScope
-        }
-      } else if (key === "limit") {
-        const parsed = Number(value)
-        if (!Number.isInteger(parsed) || parsed < 1) {
-          failure ??= `limit 无效：${value}，应为正整数`
-        } else {
-          limit = Math.min(parsed, MAX_LIMIT)
-        }
+  if (/(?:^|\s)--limit(?:=|\s|$)/.test(text)) {
+    return { ok: false, message: "--limit 不再支持：用户搜索不限制返回条数" }
+  }
+
+  query = query.replace(/(?:^|\s)--(scope|mode)=(\S+)/g, (_match, key: string, value: string) => {
+    if (key === "mode") {
+      if (!(MODES as readonly string[]).includes(value)) {
+        failure ??= `mode 无效：${value}，应为 keyword、semantic 或 hybrid`
+      } else {
+        mode = value as SearchMode
       }
-      return ""
-    },
-  )
+    } else if (key === "scope") {
+      if (!(SCOPES as readonly string[]).includes(value)) {
+        failure ??= `scope 无效：${value}，应为 all、memory 或 daily`
+      } else {
+        scope = value as SearchScope
+      }
+    }
+    return ""
+  })
 
   if (failure) return { ok: false, message: failure }
   query = query.trim()
-  return { ok: true, query, mode, scope, limit }
+  return { ok: true, query, mode, scope }
 }
 
 /**
@@ -84,7 +75,7 @@ export async function registerSearchCommand(
     editor.add({
       name: "memory-search",
       description:
-        "在记忆面板中按关键词搜索项目记忆（MEMORY.md 与 daily 日志）；支持 --scope/--mode/--limit",
+        "在记忆面板中按关键词搜索项目记忆（MEMORY.md 与 daily 日志）；支持 --scope/--mode",
       async execute({ sessionID, prompt }) {
         // 发送事件失败时记日志，并用仅含 error 的事件再尝试通知客户端展示错误。
         const emit = async (payload: SearchRequestedEvent): Promise<void> => {
@@ -121,10 +112,9 @@ export async function registerSearchCommand(
             ...(parsed.query === "" ? {} : { query: parsed.query }),
             mode: parsed.mode,
             scope: parsed.scope,
-            limit: parsed.limit,
           })
           log.debug(
-            `memory-search 事件 session=${sessionID} query=${parsed.query === "" ? "(empty)" : parsed.query} mode=${parsed.mode} scope=${parsed.scope} limit=${parsed.limit}`,
+            `memory-search 事件 session=${sessionID} query=${parsed.query === "" ? "(empty)" : parsed.query} mode=${parsed.mode} scope=${parsed.scope}`,
           )
         } catch (error) {
           log.error(`memory-search 失败：${errorMessage(error)}`)
