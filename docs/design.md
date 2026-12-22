@@ -2,10 +2,10 @@
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | v1.2 |
-| 日期 | 2026-12-21 |
-| 状态 | 0.1.0 已实现；GUI 与检索为规划中 |
-| 目标版本 | 0.2.0（GUI + 关键词检索）；后续版本（向量检索） |
+| 文档版本 | v1.3 |
+| 日期 | 2026-12-22 |
+| 状态 | 0.1.0 已实现；0.2.0（Desktop GUI + TUI 面板 + 关键词检索 + 搜索事件桥接）已实现，真实 TUI/Desktop 交互待实测 |
+| 目标版本 | 0.2.0（GUI + TUI + 关键词检索）；后续版本（向量检索） |
 | 关联文档 | [需求文档](./requirements.md) |
 
 > 本文档描述"怎么实现"。需求编号（FR/NFR/AC）引用自 `requirements.md`。
@@ -16,20 +16,21 @@
 
 ### 1.1 运行位置
 
-插件跑在 **OpenCode 服务进程**（Bun）里，不是 TUI、不是每个会话一个实例。一个服务进程可能同时服务多个项目/会话，因此**所有路径必须从上下文推导，禁止使用 `process.cwd()`**。
+服务端插件跑在 **OpenCode 服务进程**（Bun）里，不是 TUI、不是每个会话一个实例。一个服务进程可能同时服务多个项目/会话，因此**所有路径必须从上下文推导，禁止使用 `process.cwd()`**。
+
+0.2.0 起包内包含三个宿主部分：服务端插件（`.`）、TUI 插件（`./tui`，跑在 TUI 进程）与 Desktop GUI（`./gui-experimental`，由 Desktop 从服务端拉取后在窗口内执行）。客户端搜索都由服务端命令发出的 RPC `searchRequested` 事件触发，再回到服务端 `search` RPC 取结果。
 
 ```text
+┌───────────────────────────────┐  ┌────────────────────────────────┐
+│ TUI 进程                      │  │ OpenCode Desktop / Web         │
+│  src/tui.tsx（./tui）         │  │  gui/plugin.toml + gui/init.ts │
+│  session.panel + RPC 事件订阅 │  │  事件订阅 + 面板 + 侧边栏入口  │
+└──────────────┬────────────────┘  └───────────────┬────────────────┘
+               │ client.rpc(MemoryRpc)              │ Server.RpcAsync / OnEvent
+               │                                    │ GET /api/plugin/gui（宿主拉取）
+               └──────────────┬─────────────────────┘
+                              ▼
 ┌──────────────────────────────────────────────────────────┐
-│ OpenCode Desktop / Web（Windows、macOS、Linux）           │
-│                                                          │
-│  ┌────────────────────────────────────────────────────┐  │
-│  │ GUI 部分：gui/plugin.toml + gui/init.ts            │  │
-│  │ 面板 / 命令 / 侧边栏入口，只通过 RPC 读数据      │  │
-│  └───────────────────────┬────────────────────────────┘  │
-└──────────────────────────│───────────────────────────────┘
-                           │ GET /api/plugin/gui（宿主拉取）
-                           │ Server.RpcAsync → /api/rpc
-┌──────────────────────────▼───────────────────────────────┐
 │ OpenCode server (Bun)                                    │
 │                                                          │
 │  ┌────────────────────────────────────────────────────┐  │
@@ -62,8 +63,14 @@
 AI 决定记录 ──▶ memory_append(daily) ──▶ appendFile(原子追加) ───────────┘
 AI 决定改长期记忆 ──▶ 内置 Edit 工具 ──▶ MEMORY.md ──▶ 新会话读取最新内容
 
-GUI 面板 ──▶ Server.RpcAsync("project-memory", "<method>") ──▶ 服务端解析会话项目根
+用户执行 /memory-search ──▶ 服务端命令解析参数 ──▶ RPC events.emit("searchRequested", data)
+        ├─▶ TUI：events.on → 当前会话匹配 → 打开 session.panel → client.rpc.search
+        └─▶ Desktop：Server.OnEvent → 控制器预设查询/参数/错误 → OpenPanel → RpcAsync search
+                                   │
+GUI/TUI 面板 ──▶ RPC search("project-memory", ...) ──▶ 服务端解析会话项目根
         ──▶ 读 MEMORY.md / daily ──▶ 分块 + 检索 ──▶ hits[] ──▶ 面板渲染
+
+说明：服务端命令不再调用 ctx.session.synthetic / prompt，因此不会触发模型回合。
 ```
 
 ### 1.3 与 OpenCode 其他机制的关系
@@ -76,6 +83,7 @@ GUI 面板 ──▶ Server.RpcAsync("project-memory", "<method>") ──▶ 服
 | 内置 Read/Grep/Edit | **复用**。记忆是工作区文件，AI 可直接操作，插件不重复造工具 |
 | 内置 Snapshot/Git | 记忆被 gitignore，不会进入提交与 OpenCode 快照 |
 | Desktop GUI | 互补。面板负责浏览与检索；数据一律经 RPC，不复制记忆、不直接读文件 |
+| TUI 插件 | 互补。作为 `./tui` 独立导出，在 TUI 的 `session.panel` 中只读展示搜索结果；数据同样经 RPC 回到服务端 |
 
 ### 1.4 GUI 运行方式
 
@@ -120,6 +128,8 @@ Windows Desktop（或 Web）
 | D12 | GUI 用宿主 `ui.*` 节点，不用 React | 宿主直接加载 TS/TSX，无需打包；避免把前端框架塞进插件并破坏远程 bundle 限制 | 不能用 React 生态组件 |
 | D13 | 检索接口先行，关键词先落地 | 0.2.0 不引入嵌入依赖，但 `search` 契约、分块、排序字段一次性按向量需求设计 | 需要暂时维护一个 `degraded` 降级路径 |
 | D14 | 索引放 `<记忆根>/.index/` | 随项目隔离、天然被 gitignore、符合 FR-1.5 的写入范围；可随时删除重建 | 会多一个派生目录（文档需说明） |
+| D15 | `/memory-search` 走 RPC 事件桥接 | 服务端保留单一命令入口，命令只解析并发 `searchRequested` 事件；TUI/Desktop 订阅后打开原生侧面板并调用 `search` RPC；不调用 `synthetic`，避免 OpenCode 2.6.6 默认 `resume: true` 唤醒模型回合 | 只对在线订阅者投递、不重放；客户端各自维护事件处理与竞态 |
+| D16 | TUI 面板使用宿主 Solid/OpenTUI | TUI 插件 API 本身就是 Solid/OpenTUI JSX；宿主提供 `@opentui/*` 与 `solid-js`，本包仅用可选 peer/devDependency，保持零运行时 `dependencies` | 需要单独的 `tsconfig.tui.json`；真实 TUI 交互需在宿主实测 |
 
 ---
 
@@ -195,7 +205,10 @@ src/
 ├── commands/
 │   ├── init.ts         # /memory-init
 │   ├── consolidate.ts  # /memory-consolidate
-│   └── search.ts       # /memory-search <query> [--scope/--mode/--limit]
+│   └── search.ts       # /memory-search <query>：只发 searchRequested 事件
+├── tui.tsx             # TUI 插件入口（./tui）：事件订阅 + session.panel JSX
+├── tui/
+│   └── state.ts        # TUI 事件解析/状态归一化/请求竞态控制器（纯 TS，可单测）
 
 gui/                    # 仓库根，宿主直接加载，不参与服务端 bundle
 ├── plugin.toml         # id / contract / capabilities / entry
@@ -203,9 +216,12 @@ gui/                    # 仓库根，宿主直接加载，不参与服务端 bu
 ├── controller.ts       # 加载/重试/请求竞态状态机（依赖注入，可单测）
 ├── panel.ts            # 三个视图的 ui 树（CommonJS）
 ├── state.ts            # 纯状态与格式化（CommonJS，可单测）
-├── types.d.ts          # GUI 内部共享的结构类型
+├── types.d.ts          # GUI 内部共享的结构类型（含 GuiSearchEvent）
 ├── tsconfig.json       # extends gui-experimental/tsconfig.json
 └── locales/{zh,en}.json
+
+tsconfig.json           # 服务端/测试类型检查，exclude src/tui.tsx
+tsconfig.tui.json       # TUI 的 JSX/OpenTUI 类型检查
 ```
 
 ### 4.2 `paths.ts`
@@ -302,8 +318,17 @@ const plugin = {
       })
     })
 
+    // 先注册 RPC，再注册命令；/memory-search 需要 rpcRegistration.events.emit
+    let rpcRegistration
+    if (typeof ctx.rpc?.register === "function") {
+      rpcRegistration = await registerMemoryRpc(ctx, (sessionID) => getPaths(ctx, sessionID, pathCache))
+    } else {
+      log.warn("当前 OpenCode 版本不支持 ctx.rpc，GUI/TUI 与 RPC 检索不可用")
+    }
+
     await registerInitCommand(ctx, options)
     await registerConsolidateCommand(ctx)
+    await registerSearchCommand(ctx, rpcRegistration?.events)
 
     void watchSessions(ctx, controller.signal, pathCache, injected, pending, inject)
 
@@ -311,6 +336,7 @@ const plugin = {
 
     return () => {
       controller.abort()
+      if (rpcRegistration) void rpcRegistration.dispose().catch((error) => log.warn(`注销 RPC 失败：${errorMessage(error)}`))
       pathCache.clear()
       injected.clear()
       pending.clear()
@@ -448,7 +474,23 @@ export const MemoryRpc = Rpc.define({
       errors: { invalid_input: errorSchema("field"), unavailable: errorSchema("reason") },
     },
   },
-  events: { updated: { schema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } } },
+  events: {
+    updated: { schema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
+    searchRequested: {
+      schema: {
+        type: "object",
+        properties: {
+          sessionID: { type: "string", minLength: 1 },
+          query: { type: "string" },
+          mode: { type: "string", enum: ["keyword", "semantic", "hybrid"] },
+          scope: { type: "string", enum: ["all", "memory", "daily"] },
+          limit: { type: "number" },
+          error: { type: "string" },
+        },
+        required: ["sessionID"],
+      },
+    },
+  },
 })
 ```
 
@@ -461,8 +503,11 @@ export const MemoryRpc = Rpc.define({
 export async function registerMemoryRpc(
   ctx: Pick<Plugin.Context, "rpc">,
   getPaths: (sessionID: string) => Promise<MemoryPaths | undefined>,
-): Promise<{ dispose: () => Promise<void> }> {
-  return ctx.rpc.register(MemoryRpc, {
+): Promise<{
+  dispose: () => Promise<void>
+  events: { emit(name: "searchRequested", data: SearchRequestedEvent): Promise<void> }
+}> {
+  const registration = await ctx.rpc.register(MemoryRpc, {
     overview: async (rawInput, context) => {
       /* 校验类型 → getPaths → buildOverview；路径/IO 失败返回 unavailable */
     },
@@ -473,6 +518,7 @@ export async function registerMemoryRpc(
       /* 校验参数 → searchMemory(paths, request) */
     },
   })
+  return { dispose: () => registration.dispose(), events: { emit: (name, data) => registration.events.emit(name, data) } }
 }
 ```
 
@@ -483,8 +529,10 @@ export async function registerMemoryRpc(
 - 业务错误统一用声明的 `errors` 返回：`invalid_date`、`invalid_input`、`unavailable`（路径解析失败、文件 IO 失败）；不把异常原文抛给 GUI；
 - 实测发现：服务端 RPC 成功响应的 HTTP body 会把 handler 返回值包在 `{ output: ... }` 中（GUI `Server.RpcAsync` 的 `json` 即该 body），GUI 侧必须经 `rpcOutput()` 解包，兼容 `{ output }`、`{ data: { output } }` 与未包装；
 - `search` 的 `mode`/`degraded`/`score`/`chunkID` 从第一版就存在，向量阶段只换 provider；
-- `registration.events.emit("updated", ...)` 可在后续写操作后通知 GUI 刷新；
-- `cleanup` 中调用 `registration.dispose()`；`ctx.rpc` 不可用（旧版服务端）时记录 warn 并跳过注册，注入/工具/命令不受影响；
+- `registration.events.emit(...)` 已暴露为 `registerMemoryRpc` 返回句柄的 `events.emit`：`searchRequested` 用于 `/memory-search` 事件桥接，`updated` 可在后续写操作后通知客户端刷新；
+- 事件数据必须是 object（不能用 scalar/null）；`searchRequested` 成功时带 `sessionID/query/mode/scope/limit`，解析/发送失败时至少带 `sessionID` 与 `error`；
+- 事件 schema 同样不用 `pattern`/`oneOf` 等宿主校验可能不兼容的关键字；字符归一化在客户端控制器里完成；
+- `cleanup` 中调用 `registration.dispose()`；`ctx.rpc` 不可用（旧版服务端）时记录 warn 并跳过注册，注入/工具仍可用，`/memory-search` 仍注册但发送时记录警告、不会回退到 `synthetic`；
 - RPC id 与插件 id 解耦：插件 id 是 `project.memory`，RPC id 是 `project-memory`（GUI `plugin.toml` 的 id 同名）。
 
 ### 4.7 `memory/search/`
@@ -641,10 +689,45 @@ module.exports = plugin.defineWindow((ctx) => {
 - 搜索输入框使用 `ctx.CreateEditor("")`：`queryEditor.Changed.Connect(() => changed.Fire())` 驱动重绘、`queryEditor.Submitted.Connect(() => actions.search())` 回车搜索，`view.Memo` 的 version 必须包含 `queryEditor.Version()`（否则输入不刷新），`ui.field` 带 `key` 且用 `grow: 1, shrink: true`；
 - 响应式布局基于 `props.width`：根容器与行/列/文本设 `minW: 0, shrink: true`，路径 `truncate`、片段 `wrap`；`width < 500` 时每日日志日期列表改为顶部换行排列、内容区独占宽度，`width < 520` 隐藏头部项目根路径，`width < 360` 搜索按钮只留图标；
 - 搜索结果高亮由 `gui/state.ts` 的 `highlightSegments(snippet, search.query)` 切分（大小写不敏感、长词优先），用 `ui.rich` 渲染（命中片段 `accent` + 粗体）；
-- 切换 `mode`/`scope` 时若输入框有查询词，立即以新条件重新搜索（旧在途响应按 `searchSeq` 丢弃）；输入框为空时只更新选择状态，不发请求。
+- 切换 `mode`/`scope` 时若输入框有查询词，立即以新条件重新搜索（旧在途响应按 `searchSeq` 丢弃）；输入框为空时只更新选择状态，不发请求；
+- `gui/init.ts` 在 `defineWindow` 中调用 `Server.OnEvent("rpc.project-memory.searchRequested").Connect(...)` 自动订阅搜索事件（连接随窗口半区停止自动结束，不新增 capability）；`gui/state.ts` 的 `parseSearchEvent` 归一化事件数据（`sessionID` 必填，其余字段保守回落，`limit` 截断到 50）；
+- 事件到达时 `controller.actions.searchRequested(event, event.directory)`：
+  - 若事件会话已是当前绑定会话：错误事件切到搜索页并调用 `applySearchRejected` 展示错误、清空旧结果；成功事件设置 `tab=search`、`mode/scope/limit`、`queryEditor.SetText(query)`，再以显式参数调用 `runSearch()`（新请求递增 `searchSeq` 丢弃在途旧响应）；
+  - 若事件属于其他会话：暂存 `pendingSearch`，不污染当前面板；调用 `Layout.OpenPanel("main", { sessionId: event.data.sessionID })` 打开目标会话面板，待其 `render(sessionID, directory)` 绑定后消费暂存事件并按该面板的 `directory` 发起搜索；若之后切到其他会话则丢弃该暂存；
+- GUI 搜索状态新增 `limit`（默认 20；事件预设使用命令解析的 limit），搜索 RPC 携带实际 `limit`；状态函数 `applySearchRejected` 负责事件拒绝态。
 
 ---
 
+### 4.9 TUI 插件（`src/tui.tsx`）
+
+```ts
+import { Plugin } from "@opencode/plugin/tui"
+
+export default Plugin.define({
+  id: "project.memory.tui",
+  setup(context) {
+    const rpc = context.client.rpc(MemoryRpc)
+    const controller = createTuiSearchController({ search, onChange })
+    const unregister = context.ui.slot({ append: "session.panel", render: (panel) => ... })
+    const stop = rpc.events.on("searchRequested", (event) => { /* 校验会话/location → controller.handleEvent → panel.open */ })
+    return () => { stop(); unregister(); controller.dispose() }
+  },
+})
+```
+
+要点：
+
+- `package.json` 导出 `"./tui": "./src/tui.tsx"`；使用 `@opencode/plugin/tui` 的 `Plugin.define`（2.6.6 中只是 `return plugin`），`@opencode/plugin`/`@opencode/theme`/`@opentui/*`/`solid-js` 只放 `devDependencies`；OpenTUI/Solid 另以 `peerDependencies` + `peerDependenciesMeta.optional=true` 声明由宿主提供，`dependencies` 保持为空；
+- `setup` 自动订阅 `context.client.rpc(MemoryRpc).events.on("searchRequested", handler)`，返回 cleanup 取消订阅并注销 slot、调用 `controller.dispose()` 使在途响应失效；
+- 只处理 `event.location.directory` 与当前 `context.location` 一致（若当前 location 已知）且 `context.ui.router.current()` 为 `session` 路由、其 `sessionID === event.data.sessionID`、且 `context.data.session.get(sessionID)` 存在的事件；不匹配的事件直接忽略，避免把其他会话的搜索套到当前面板；
+- `session.panel` 槽位用 `<Show when={panel.name === "project-memory.search"}>` 决定是否渲染；收到有效事件后 `context.ui.panel.open("project-memory.search", { presentation: "panel" })`；面板名称带插件前缀；
+- `src/tui/state.ts` 不依赖 Solid/OpenTUI：`parseTuiSearchEvent` 归一化事件（`limit` 截断到 50）；`createTuiSearchController` 维护请求序号，旧响应/`dispose` 后的响应丢弃；错误事件不调用 RPC，直接进入错误态；`retry()` 重试最近请求；`selectPrev/Next` 更新选中项；
+- 面板调用 `context.client.rpc(MemoryRpc).search(input, options)`，返回值为已解包的 handler output（错误以 `{ type, message }` 抛出，由控制器转为错误文案）；`options.location` 传 `{ directory }`（按 `@opencode/client` 2.6.6 的 `RpcCallOptions`）；不使用 `Server.RpcAsync` 的 `{ output }` envelope；
+- 页面显示标题、查询词与 `mode/scope/limit`、loading/空结果/错误、`degraded` 降级提示、命中卡片（`path:lines`、heading/date、snippet）；使用 `context.theme` 语义 token（`text.*`、`background.raised.base`、`border.base`、`hue.accent`、`feedback.*`）；
+- 键盘通过面板内 `context.keymap.layer(...)` 提供上/下（`up`/`down`、`k`/`j`）、`pageup`/`pagedown` 滚动、`r` 重试、`f` 全屏、`esc`/`q` 关闭；`scrollbox` 的 `ref` + `scrollChildIntoView` 跟随选中项，顶部提供可点击的全屏/关闭文本；快捷键层随面板关闭自动移除；
+- 不注册 TUI 本地 `/memory-search` 斜杠命令，搜索只由服务端命令事件触发；不读写文件、无网络调用。
+
+---
 
 ### 5.1 会话启动注入与 context 兜底
 
@@ -715,10 +798,13 @@ module.exports = plugin.defineWindow((ctx) => {
    - 关键词为剩余文本（必填）
    - 可选 --scope=all|memory|daily（默认 all）、--mode=keyword|semantic|hybrid（默认 keyword）、--limit=N（默认 10，上限 50）
    - 空查询返回用法；非法 scope/mode/limit 返回明确提示
-2. 解析项目根 → searchMemory(paths, { query, mode, scope, limit })
-3. formatSearchResults(output) → ctx.session.synthetic({ description: "memory-search" })（OpenCode 2.6.6 中默认 `resume: true` 会触发一次模型回合；`resume: false` 只入 inbox、不即时显示，命令即时输出不能用它）
-4. 异常记日志并返回“搜索失败：...”，不抛到会话外
+2. 解析失败 → events.emit("searchRequested", { sessionID, error: message })
+3. 解析成功 → events.emit("searchRequested", { sessionID, query, mode, scope, limit })
+4. emit 抛异常 → 记录 error 日志，并尝试再发仅含 { sessionID, error: "搜索失败：..." } 的事件；
+   旧版宿主无 ctx.rpc 时记录 warn 并跳过；不调用 ctx.session.synthetic / ctx.session.prompt
 ```
+
+说明：OpenCode 2.6.6 的 `ctx.session.synthetic` 默认 `resume: true` 会唤醒一次模型回合，`resume: false` 只入 inbox 不能即时显示；因此 0.2.0 改为 RPC 事件桥接，命令本身不搜索、不读文件、不产生合成消息。事件只对在线订阅者投递、不重放；无客户端订阅时用户只会看到命令执行完成，服务端记录 debug 日志。TUI/GUI 收到事件后各自调用 `search` RPC 展示 loading/结果/错误/降级提示。
 
 ### 5.4 会话生命周期
 
@@ -736,9 +822,14 @@ cleanup() → abort 订阅并清空所有缓存
   ├─ Layout.OpenPanel("main")
   ├─ 首次渲染：state = idle，task.spawn(load(sessionId))
   ├─ RPC overview → 渲染 MEMORY.md + daily 列表
-  └─ 用户搜索 → RPC search({ sessionID, query, mode, scope })
+  └─ 用户搜索 → RPC search({ sessionID, query, mode, scope, limit })
         ├─ keyword → chunk + 打分 → hits[]
         └─ semantic/hybrid（未启用）→ 降级 keyword，degraded=true
+
+/memory-search 事件（TUI 与 Desktop 共用同一事件）
+  ├─ 服务端 events.emit("searchRequested", { sessionID, query?, mode?, scope?, limit?, error? })
+  ├─ TUI：只接受当前 location + 当前会话事件 → 打开 session.panel → client.rpc.search
+  └─ Desktop：Server.OnEvent → 控制器（当前会话立即应用 / 其他会话暂存待 render）→ UI 可打开目标会话 → RpcAsync search
 
 刷新
   ├─ 面板 onFocus / 切换会话 → 重新拉 overview
@@ -809,6 +900,10 @@ GUI 与检索在 0.2.0 不新增配置项。后续向量阶段再增加（例如
 | GUI contract 与 Desktop 不匹配 | GUI 不加载；服务端日志说明 contract 要求，注入/工具/命令不受影响 |
 | GUI 从远程 server 加载失败（体积/扩展名/符号链接） | 宿主显示错误；打包检查在 CI 中提前拦截（文件数、大小、扩展名） |
 | RPC 收到未知/非法参数 | 返回结构化错误（`invalid_date` / `invalid_input` / `unavailable`），不抛原始异常，不写文件 |
+| `/memory-search` 解析失败/空查询 | 服务端发 `searchRequested` 错误事件；TUI/Desktop 打开面板搜索页显示用法/错误，不发起 `search` RPC |
+| `searchRequested` 发送失败或旧宿主无 `ctx.rpc` | 记录 error/warn 日志；发送失败尝试再发仅含 error 的事件；不调用 `synthetic` 触发模型回合 |
+| TUI 收到非当前会话/非当前 location 的搜索事件 | 直接忽略并保留当前面板内容；Desktop 暂存事件并用 `Layout.OpenPanel(..., { sessionId })` 打开目标会话后再应用 |
+| 搜索事件重复/快速连续到达 | 客户端控制器递增请求序号，旧响应丢弃；Desktop 切换会话时丢弃不属于新会话的暂存事件 |
 | 搜索时 daily 目录不存在 | 返回空 hits，`degraded=false`，不报错 |
 | 请求 `semantic`/`hybrid` 但索引未启用 | 降级关键词，`degraded=true`，附 `mode="keyword"` |
 
@@ -825,6 +920,7 @@ GUI 与检索在 0.2.0 不新增配置项。后续向量阶段再增加（例如
 | 删除 | 插件不删除任何文件；`/memory-init` 不覆盖已有文件 |
 | 权限 | 依赖 OpenCode 自身的文件权限体系；插件不做提权 |
 | GUI 权限 | 只申请 `server-rpc`；不申请 `workspace-write`/`network`/`process`/`terminal`，GUI 无法直接落盘 |
+| TUI 权限 | 只使用宿主提供的 `context.client` 调 RPC、`context.theme`/`keymap`/`slot` 渲染只读面板；不直接读写文件、无网络、无子进程；OpenTUI/Solid 以可选 peer 由宿主提供 |
 | 远程 GUI 信任 | 宿主按 server + 文件 SHA-256 做一次性确认；插件内容变化会重新确认 |
 | RPC 入参 | 只接受 `sessionID`、日期、查询词等受控参数；拒绝客户端传入路径，避免路径穿越 |
 | 供应链 | 零运行时依赖 + npm provenance（见 10.4） |
@@ -887,7 +983,7 @@ opencode-project-memory/
 └── test/                    # 见 11
 ```
 
-0.2.0 新增 `gui/`（见 4.1 与 4.8），`src/` 增加 `rpc.ts` 与 `memory/search/`。
+0.2.0 新增 `gui/`（见 4.1 与 4.8），`src/` 增加 `rpc.ts`、`memory/search/`、`tui.tsx` 与 `tui/state.ts`，并新增 `tsconfig.tui.json`。
 
 ### 10.2 `package.json`
 
@@ -900,15 +996,30 @@ opencode-project-memory/
   "exports": {
     ".": "./src/index.ts",
     "./rpc": "./src/rpc.ts",
-    "./gui-experimental": "./gui/plugin.toml"
+    "./gui-experimental": "./gui/plugin.toml",
+    "./tui": "./src/tui.tsx"
   },
   "types": "./src/index.ts",
   "files": ["src", "gui", "README.md", "LICENSE", "CHANGELOG.md", "SECURITY.md"],
   "devDependencies": {
     "@opencode/plugin": "^2.6.6",
+    "@opencode/theme": "2.6.6",
+    "@opentui/core": "0.9.18",
+    "@opentui/solid": "0.9.18",
+    "solid-js": "1.9.17",
     "typescript": "^5.9.0",
     "@types/bun": "^1.3.0",
     "prettier": "^3.10.0"
+  },
+  "peerDependencies": {
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
+    "solid-js": ">=1.9.0"
+  },
+  "peerDependenciesMeta": {
+    "@opentui/core": { "optional": true },
+    "@opentui/solid": { "optional": true },
+    "solid-js": { "optional": true }
   },
   "keywords": ["opencode", "opencode-plugin", "memory", "markdown", "agents", "context"],
   "license": "MIT",
@@ -922,10 +1033,10 @@ opencode-project-memory/
 
 说明：
 
-- `exports` 直指 TS 源码（D9）；`./rpc` 给 GUI/其他客户端共享契约，`./gui-experimental` 必须指向 `plugin.toml`；
+- `exports` 直指 TS 源码（D9）；`./rpc` 给 GUI/TUI/其他客户端共享契约，`./gui-experimental` 必须指向 `plugin.toml`，`./tui` 导出 TUI 插件入口；`files` 已包含 `src` 与 `gui`；
 - GUI 只从 `gui/` 读取，不需要构建产物；`files` 必须包含 `gui`，且 ≤ 512 文件 / 单文件 2 MiB / 合计 16 MiB（NFR-11）；
-- 运行时零依赖：`@opencode/plugin` 只作为 `devDependencies`，服务端入口用 `import type` + `satisfies Plugin.Plugin`；
-  `src/rpc.ts` 的 `Rpc.define` 仅在服务端运行时使用，由 OpenCode 宿主提供 `@opencode/plugin/rpc`，**不需要**加入 `dependencies`；
+- 运行时零依赖：`dependencies` 为空；`@opencode/plugin`、`@opencode/theme`、`@opentui/core`、`@opentui/solid`、`solid-js` 全部只作为 `devDependencies` 供类型检查/测试。服务端入口用 `import type` + `satisfies Plugin.Plugin`；`src/rpc.ts` 的 `Rpc.define` 仅在运行时由 OpenCode 宿主提供 `@opencode/plugin/rpc`；TUI 插件由宿主解析 `@opencode/plugin/tui` 并提供 OpenTUI/Solid；
+- OpenTUI/Solid 同时声明为可选 `peerDependencies`（`peerDependenciesMeta.optional=true`）以表达宿主提供关系，npm 不会自动安装可选 peer，也不会破坏零运行时依赖；`@opencode/theme` 仅用于 TUI 类型检查，不声明为 peer；
 - 开发/测试需要 2.6.6+ 的 `@opencode/plugin`，因为 `gui-experimental` 类型和 `plugin.schema.json` 只在 2.6.x 提供；
 - `files` 白名单保证不发布 `test/`、`docs/`、`.github/`；
 - 版本守卫：`setup()` 内比较 `ctx.app.version` 与最低支持版本；GUI 的 contract 版本由宿主判断。
@@ -969,6 +1080,7 @@ jobs:
         with: { bun-version: latest }
       - run: bun test
       - run: npx tsc --noEmit
+      - run: npx tsc --noEmit -p tsconfig.tui.json
       - run: npx tsc --noEmit -p gui/tsconfig.json
       - run: npx prettier --check .
       - run: "! grep -rn 'fetch(' src/ gui/ || (echo 'network call found'; exit 1)"
@@ -1059,7 +1171,8 @@ jobs:
 | `chunkMemory` / `chunkDaily` | 按 `##` 分段、按条目分段、空文件、标题边界、行号正确 |
 | `keywordSearch` | 标题加权、多词、大小写、日期倒序同分、snippet、limit |
 | `formatSearchResults` | 无结果、降级说明、路径/行号/标题/日期、多行缩进片段、空片段 |
-| `parseSearchCommand` / `/memory-search` | 默认参数、flags、上限截断、空查询/非法参数、daily scope 搜索、降级说明 |
+| `parseSearchCommand` / `/memory-search` | 默认参数、flags、上限截断、空查询/非法参数；命令只发 `searchRequested` 事件（成功/错误/发送失败 fallback），明确断言不调用 `synthetic`/`prompt` |
+| `tui/state` 纯函数/控制器 | 事件解析归一化、成功/降级/异常、旧响应丢弃、事件错误不发 RPC、retry、选中移动越界、dispose 丢弃在途响应、行号/标题格式化 |
 | `searchMemory` | keyword 正常；semantic/hybrid 在 0.2.0 降级并置 `degraded` |
 | `gui/state` 纯函数 | overview/search 响应 → 视图状态、错误态、空态 |
 
@@ -1076,18 +1189,21 @@ jobs:
 - `memory_append` 创建目录与文件、格式正确；
 - `target="memory"` 被拒绝；
 - `memory_search`：正常搜索返回路径/行号/片段，`scope`/`limit` 生效，`semantic`/`hybrid` 降级并说明，空/非法参数报错，路径解析失败与读取失败不抛异常；
-- 假 `ctx.rpc.register` 捕获 RPC 实现，直接调用 `overview` / `readDaily` / `search`：路径解析、缺文件、非法日期、降级、limit 生效。
+- 假 `ctx.rpc.register` 捕获 RPC 实现与事件发送器：直接调用 `overview` / `readDaily` / `search`（路径解析、缺文件、非法日期、降级、limit 生效），并验证 `events.emit("searchRequested", ...)` 透传；
+- `test/gui-controller.test.ts` 额外覆盖 Desktop 事件：当前会话事件预设查询/参数并搜索、错误事件展示、其他会话事件暂存到 render、切换会话丢弃暂存、新事件取消在途旧响应。
 
-### 11.3 GUI 检查
+### 11.3 TUI 与 GUI 检查
 
+- `npx tsc --noEmit`（服务端/测试，根 tsconfig 排除 `src/tui.tsx`）；
+- `npx tsc --noEmit -p tsconfig.tui.json`（TUI JSX/OpenTUI 类型）；
 - `npx tsc --noEmit -p gui/tsconfig.json`（contract 1.22 类型）；
-- `scripts/check-gui-bundle.mjs` 校验远程 bundle 限制；
-- `gui/state.ts`、`gui/panel.ts` 中与宿主无关的纯函数进入 `bun test`；
-- 宿主内手动验收 AC-13 ~ AC-19。
+- `scripts/check-gui-bundle.mjs` 校验远程 GUI bundle 限制；
+- `src/tui/state.ts`、`gui/state.ts`、`gui/panel.ts` 等与宿主无关逻辑进入 `bun test`（不引入真实 Solid/OpenTUI 渲染器）；
+- 真实宿主内手动验收 AC-13 ~ AC-23（TUI 侧面板渲染、快捷键与滚动需真实 TUI 实测；Desktop 的 `OnEvent` 投递与跨会话 `OpenPanel` 需 Windows Desktop + WSL 实测）。
 
 ### 11.4 端到端（手动，验收用）
 
-按 `requirements.md` 的 AC-1 ~ AC-19 逐条执行，记录到 `docs/manual-test.md`（P2）。
+按 `requirements.md` 的 AC-1 ~ AC-23 逐条执行（其中 AC-21~23 的真实 TUI/Desktop 交互尚未实测，需发布前补齐），记录到 `docs/manual-test.md`（P2）。
 
 ---
 
@@ -1102,6 +1218,7 @@ jobs:
 | M4 | README、CHANGELOG、0.1.0 发布、GitHub Release | 全新目录安装实测通过 |
 | M5 | 升级 `@opencode/plugin` 2.6.6；`rpc.ts` 契约 + `overview`/`readDaily` + 搜索抽象 + 分块 + `KeywordProvider` | RPC 集成测试通过；`tsc` 与现有测试全绿（AC-15/16） |
 | M6 | `gui/plugin.toml` + `gui/init.ts` 只读面板（长期记忆/日志/搜索）+ 入口命令 + locale + GUI 类型检查与 bundle 检查 | Windows Desktop 连 WSL 服务端可打开面板并搜索（AC-13/14/17/18） |
+| M6.5 | RPC `searchRequested` 事件桥接 + TUI 插件 `./tui`（`session.panel` / 状态控制器 / 键盘交互）+ Desktop 事件订阅 | 命令不触发模型回合、TUI/Desktop 事件单测与 `check` 全绿；真实 TUI/Desktop 交互待实测（AC-21~23） |
 | M7 | README/CHANGELOG 更新、Windows Desktop 实测 AC-13~19（断网可用） | AC-19 通过；发布暂缓，与 M8 完成后统一进行 |
 | M8 | 向量检索：`EmbeddingProvider`/`IndexStore`/`VectorProvider`/`HybridProvider`、索引构建、GUI 搜索模式开关；完成后统一打 tag / 发布 0.2.0 | 需先修订 NFR-1/2/3 并选定嵌入方案；`git tag`/发布流程在向量完成后执行 |
 
@@ -1125,6 +1242,8 @@ jobs:
 | R12 | 远程 GUI bundle 超过宿主限制 | 加载失败 | 脚本 + CI 校验文件数/单文件/总量/扩展名；不引入构建产物 |
 | R13 | 向量阶段引入依赖后破坏零依赖/无网络承诺 | 安装体积与隐私回退 | `SearchProvider` 隔离，关键词路径始终可用；决策前不改 NFR-1/2/3，并在同一次改动中更新需求文档 |
 | R14 | GUI 缓存与服务端文件不一致 | 展示过期记忆 | 面板 `onFocus` 重新拉取；后续写操作通过 RPC event 失效 |
+| R15 | TUI 插件 API / OpenTUI 版本随宿主演进（experimental） | TUI 面板加载或渲染异常 | 仅作为可选 `./tui` 部分；聚焦 OpenCode 2.6.6 类型并独立 `tsconfig.tui.json`；旧宿主仍加载服务端功能，发布前真实 TUI 实测 |
+| R16 | 搜索事件与在途请求竞态 / 跨会话串数据 | 旧结果覆盖新查询或面板显示错会话数据 | 客户端序号丢弃旧响应；TUI 校验 location + 当前路由会话；Desktop 暂存他会话事件并在目标会话 render 后消费；单测覆盖 |
 
 ---
 
@@ -1143,10 +1262,14 @@ jobs:
 | `ctx.event.subscribe({ types, signal })` | `session.created` 注入、`session.deleted` 清理缓存与标记 |
 | `ctx.session.prompt({ sessionID, text, delivery })` | 命令向会话注入指令 |
 | `Rpc.define` / `ctx.rpc.register`（`@opencode/plugin/rpc`） | 声明并注册 `project-memory` RPC（`overview` / `readDaily` / `search`） |
-| `registration.events.emit` | 后续写操作完成后通知 GUI 刷新 |
+| `registration.events.emit` | 发送 `searchRequested`（`/memory-search` 事件桥接）与后续 `updated` 刷新事件 |
+| `@opencode/plugin/tui` 的 `Plugin.define` / `Context` | TUI 插件入口（`./tui`）：`client.rpc(MemoryRpc).events.on`、`ui.slot("session.panel")`、`ui.panel.open/close`、`ui.router.current`、`data.session.get`、`keymap.layer`、`theme` |
+| `@opencode/client` 的 `client.rpc(def)` | TUI 调用 `search` 方法（返回已解包 output，错误抛出 `{ type, message }`）并订阅事件（`event.location` / `event.data`） |
 | `plugin.defineWindow`（`@opencode/plugin`） | GUI window half 入口 |
 | `ctx.AddPanel` / `ctx.AddCommand` / `ctx.AddSlot` | GUI 右侧面板、命令、左侧边栏槽位（`sidebar.section` 等与 `session.row` 菜单）；`AddTitlebarItem` 可选用但本项目不注册 |
 | `ctx.GetService("Server").RpcAsync` | GUI 调用服务端 RPC（需要 `server-rpc`） |
+| `ctx.GetService("Server").OnEvent(prefix)` | GUI 订阅 `rpc.project-memory.searchRequested`（默认当前活动 server，连接随半区停止结束） |
+| `ctx.GetService("Layout").OpenPanel("main", { sessionId })` | GUI 事件触发时打开事件所属会话的面板 |
 | `ctx.CreateSignal()` / `view.Memo` / `view.Handler` | GUI 响应式刷新与事件回调 |
 | `@opencode/ui` 的 `ui.*` 节点 | GUI 视图（无 React/Solid） |
 | `I18n.T` | GUI 文案国际化 |
@@ -1170,6 +1293,9 @@ jobs:
 | V11 | Desktop 端 `RpcAsync` 对远程 server 插件的作用域/能力校验 | 面板调用一次 `overview`，检查是否需要 `server-write` | 仅申请 `server-rpc`；不满足时评估是否回退到客户端 HTTP |
 | V12 | `gui/` 目录被 `gui-experimental/tsconfig.json` 与根 `tsc --noEmit` 同时检查的配置 | 两种 `tsc` 都跑一次 | 根 tsconfig 排除 `gui/`，只保留专用 tsconfig |
 | V13 | GUI `ui.*` 节点对 Markdown / 列表 / 搜索输入框的实际支持范围 | 面板原型渲染 `MEMORY.md` 与结果列表 | 简化节点（纯文本 + 框），后续再加丰富渲染 |
+| V14 | TUI 插件 `./tui` 在 OpenCode 2.6.6 TUI 中的加载、`session.panel` 渲染、`keymap.layer` 快捷键与 `scrollbox` 跟随选中 | 真实 TUI 中执行 `/memory-search` 走 AC-22 | 依据 2.6.6 类型与官方文档调整 JSX 属性/键名；必要时简化滚动为纯键盘分页 |
+| V15 | Desktop `Server.OnEvent("rpc.project-memory.searchRequested")` 的事件投递、`Layout.OpenPanel("main", { sessionId })` 跨会话打开面板与实际 `event.directory` | Windows Desktop 连 WSL 执行 AC-23 | 调整事件前缀/`allServers` 选项或等待面板 render 消费 `pendingSearch` 的实现 |
+| V16 | 真实宿主 RPC schema 校验对 `searchRequested`（对象、无 `pattern`/`oneOf`）的接受度 | 真实 `events.emit` 后订阅端收到事件 | 拆分为更简单的字段 schema 或仅用 handler 校验 |
 
 ---
 

@@ -4,7 +4,8 @@
  * 负责把项目记忆接入 OpenCode 会话：
  * - 会话创建时写入会话级 instruction（注入 MEMORY.md 与使用规则）；
  * - `context` hook 为旧会话或加载竞态兜底；
- * - 注册 `memory_append` / `memory_search` 工具、`/memory-*` 命令与 GUI RPC。
+ * - 注册 `memory_append` / `memory_search` 工具、`/memory-*` 命令与客户端 RPC；
+ *   `/memory-search` 通过 RPC 事件桥接 TUI/Desktop 面板，不触发模型回合。
  *
  * 注意：入口只做 `import type`，避免把 @opencode/plugin 的传递依赖
  * 变成用户的运行时安装成本；工作台规则见 AGENTS.md 与 docs/design.md。
@@ -247,20 +248,21 @@ const plugin = {
       })
     })
 
-    // 注册 /memory-init、/memory-consolidate、/memory-search 三个命令。
-    await registerInitCommand(ctx, options)
-    await registerConsolidateCommand(ctx)
-    await registerSearchCommand(ctx)
-
-    // 注册 GUI 使用的 RPC；旧版宿主没有 ctx.rpc 时仅降级 GUI，不影响核心功能。
-    let rpcRegistration: { dispose: () => Promise<void> } | undefined
+    // 注册客户端使用的 RPC；旧版宿主没有 ctx.rpc 时仅降级 GUI/TUI 事件桥接，不影响核心功能。
+    let rpcRegistration: Awaited<ReturnType<typeof registerMemoryRpc>> | undefined
     if (typeof ctx.rpc?.register === "function") {
       rpcRegistration = await registerMemoryRpc(ctx, (sessionID) =>
         getPaths(ctx, sessionID, pathCache),
       )
     } else {
-      log.warn("当前 OpenCode 版本不支持 ctx.rpc，GUI 与 RPC 检索不可用")
+      log.warn("当前 OpenCode 版本不支持 ctx.rpc，GUI/TUI 与 RPC 检索不可用")
     }
+
+    // 注册 /memory-init、/memory-consolidate、/memory-search 三个命令。
+    // /memory-search 复用上面注册的 RPC 事件发送器，因此 RPC 必须先于命令注册。
+    await registerInitCommand(ctx, options)
+    await registerConsolidateCommand(ctx)
+    await registerSearchCommand(ctx, rpcRegistration?.events)
 
     // 后台订阅会话生命周期事件；插件卸载时通过 abort 停止消费。
     const controller = new AbortController()

@@ -12,17 +12,17 @@
 
 **当前状态：0.1.0 功能与发布准备已完成，CI 已通过，零运行时依赖，尚未打 tag / 发布。** `src/`、`test/`、`.github/workflows/ci.yml`、`SECURITY.md`、`publish.yml` 均已就绪；开发环境运行时与桌面端均为 OpenCode 2.6.6。发布名不能用无 scope 的 `opencode-project-memory`（已被一个 V1 包占用，且该包在 OpenCode 2.x 下不可用）。
 
-**0.2.0 开发在 `feature/0.2.0-gui-search` 分支进行；发版策略（用户明确要求）：等向量检索也完成后再统一打 tag / 发布 0.2.0，当前不打 tag、不发布。** M5 已完成：`@opencode/plugin` 已升到 2.6.6，新增 `src/rpc.ts`（`overview`/`readDaily`/`search`，RPC id `project-memory`，已导出 `./rpc`）与 `src/memory/search/`（分块、`KeywordProvider`、降级）。M6 已完成：`gui/` 只读面板（`plugin.toml`/`init.ts`/`controller.ts`/`panel.ts`/`state.ts`/`types.d.ts`/locales，侧边栏槽位「记忆」+ 命令；全部数据走 `Server.RpcAsync` 并携带 `{ directory }` 作用域），`gui/tsconfig.json` 类型检查通过，`scripts/check-gui-bundle.mjs` 与 CI 检查已接入；`test/gui-controller.test.ts` 覆盖加载/失败重试/搜索竞态。M7 中 README 与 CHANGELOG（`[Unreleased]`）已更新；剩余：Windows Desktop 连 WSL 实测 AC-13~19，以及暂缓的 0.2.0 发布流程。
+**0.2.0 开发在 `feature/0.2.0-gui-search` 分支进行；发版策略（用户明确要求）：等向量检索也完成后再统一打 tag / 发布 0.2.0，当前不打 tag、不发布。** M5/M6/M6.5 已完成：`src/rpc.ts`（`overview`/`readDaily`/`search` + `updated`/`searchRequested` 事件，RPC id `project-memory`，导出 `./rpc`）、`src/memory/search/`、`gui/` 只读面板（`./gui-experimental`，仍只申请 `server-rpc`，全部数据走 `Server.RpcAsync` 并带 `{ directory }`，并订阅 `rpc.project-memory.searchRequested`）、TUI 插件 `./tui`（`src/tui.tsx` + `src/tui/state.ts`，`session.panel` 只读搜索面板）、`/memory-search` 通过 RPC 事件桥接客户端（**不调用 `ctx.session.synthetic`/`prompt`，不触发模型回合**）。`tsconfig.tui.json`、`gui/tsconfig.json`、Prettier、`scripts/check-gui-bundle.mjs` 已接入 `check` 与 CI；`test/*` 覆盖命令事件、RPC 事件、TUI 状态控制器、GUI 事件/竞态。剩余：Windows Desktop 连 WSL 实测 AC-13~19、真实 TUI/Desktop 交互实测 AC-21~23，以及暂缓的 0.2.0 发布流程。
 
 ## 开发计划
 
-0.1.0 已具备发布条件但尚未发布；0.2.0（Desktop GUI + 关键词检索）需求与设计已写入 `docs/requirements.md` v1.2 / `docs/design.md` v1.2。后续开发顺序：
+0.1.0 已具备发布条件但尚未发布；0.2.0（Desktop GUI + 关键词检索）需求与设计已写入 `docs/requirements.md` v1.3 / `docs/design.md` v1.3。后续开发顺序：
 
 1. **Desktop GUI 部分（已完成）**：`gui/plugin.toml` + `gui/init.ts`，`package.json` 的 `./gui-experimental` 与 `./rpc` 导出，面板/命令/入口均已就绪。
-2. **GUI 与检索并行在 0.2.0 落地（已完成 M5/M6）**：服务端 `rpc.ts` + 搜索抽象/分块/关键词实现，只读 GUI 面板（长期记忆/日志/搜索）。
+2. **GUI 与检索并行在 0.2.0 落地（已完成 M5/M6/M6.5）**：服务端 `rpc.ts` + 搜索抽象/分块/关键词实现，只读 GUI 面板与 TUI 面板（长期记忆/日志/搜索）；`/memory-search` 走 RPC `searchRequested` 事件桥接。
 3. **向量检索（M8）**：待决策并修订 NFR-1/2/3 后实现；完成后统一进行 Windows Desktop 实测与 0.2.0 发布，写入类操作仍留到后续版本。
 
-已确认的约束（详见 docs/design.md §1.4、§4.6–4.8）：
+已确认的约束（详见 docs/design.md §1.4、§4.6–4.9）：
 
 - GUI 由 Windows Desktop 2.6.x 从 WSL 服务端按 `/api/plugin/gui?include=files` 拉取，不在 Windows 侧复制或构建；
 - GUI 只申请 `server-rpc`，**只能走 `Server.RpcAsync`**，禁止 `Workspace`/`App` 文件 API；
@@ -31,7 +31,10 @@
 - 远程 bundle 上限：512 文件、单文件 2 MiB、合计 16 MiB，仅限宿主白名单扩展名；
 - GUI 目标 contract 1.22，`@opencode/plugin` devDependency 已升到 `^2.6.6`（`gui-experimental` 类型已就绪）；本地目录插件调试 GUI 需在 `node_modules/@north30-dev/opencode-project-memory` 建指向仓库根的符号链接并重启开发服务（否则服务端解析 `./gui-experimental` 会报 Cannot find package）；改 `gui/` 后在 Desktop 插件页点 Reload（会重新确认信任）；
 - 0.2.0 仍保持零运行时依赖、无网络；向量检索的嵌入方案、索引细节和 NFR-1/2/3 变更留到向量阶段开工前再决策并同步文档。
-- **发版策略**：等向量检索完成后再统一发版，不提前为 GUI + 关键词检索单独打 tag / 发布；CHANGELOG 改动先记在 `[Unreleased]`。
+- **TUI 插件**：`"./tui": "./src/tui.tsx"`，用 `@opencode/plugin/tui` 的 `Plugin.define({ id: "project.memory.tui", setup(context) })`；`setup` 订阅 `context.client.rpc(MemoryRpc).events.on("searchRequested", ...)`、注册 `session.panel` 槽位（面板名 `project-memory.search`）并返回 cleanup；只处理当前 location + 当前会话事件，用 `context.client.rpc(MemoryRpc).search` 取数；纯逻辑/竞态在 `src/tui/state.ts`；TUI 不注册本地 `/memory-search` 命令、不读写文件；
+- **`/memory-search` 事件桥接**：服务端命令（`src/commands/search.ts`）只解析参数并通过 `registerMemoryRpc` 暴露的 `events.emit("searchRequested", ...)` 发对象事件（失败时带 `error`，emit 失败记日志并尝试发错误事件）；**不得回退到 `ctx.session.synthetic` / `ctx.session.prompt`**；Desktop 在 `gui/init.ts` 用 `Server.OnEvent("rpc.project-memory.searchRequested").Connect(...)` 订阅，错误/参数交给控制器预设搜索页、打开 `Layout.OpenPanel("main", { sessionId })`，其他会话事件先暂存待该会话 render 消费；
+- TUI 的 OpenTUI/Solid 类型依赖（`@opentui/core`、`@opentui/solid`、`solid-js`、`@opencode/theme`）只在 `devDependencies`，OpenTUI/Solid 同时声明为可选 `peerDependencies`；根 tsconfig 排除 `src/tui.tsx`，由 `tsconfig.tui.json` 独立检查；`dependencies` 必须保持为空。
+- **发版策略**：等向量检索完成后再统一发版，不提前为 GUI/TUI + 关键词检索单独打 tag / 发布；CHANGELOG 改动先记在 `[Unreleased]`。
 
 ## 事实来源
 
@@ -52,11 +55,14 @@
 npm install                # 安装依赖
 bun test                   # 全部测试（本机已全局安装 bun；无全局 bun 时用 npx bun test）
 bun test test/paths.test.ts       # 单个文件
-npx tsc --noEmit           # 类型检查（tsconfig 已开 allowImportingTsExtensions）
+npx tsc --noEmit           # 服务端/测试类型检查（根 tsconfig 排除 src/tui.tsx）
+npx tsc --noEmit -p tsconfig.tui.json  # TUI JSX/OpenTUI 类型检查
+npx tsc --noEmit -p gui/tsconfig.json  # GUI contract 1.22 类型检查
 npx prettier --check .     # 格式检查；docs/ 在 .prettierignore 中
+node scripts/check-gui-bundle.mjs      # GUI bundle 限制检查
 ```
 
-本机已全局安装 Bun（`npm install -g bun`，位于 `~/.local/node/bin/bun`，在 `PATH` 中），`bun test` 与 `npm test` 均可直接使用，`bun run check` 会一次跑完测试、类型检查、格式检查和 GUI bundle 检查。其他机器未安装全局 Bun 时用 `npx bun test`。
+本机已全局安装 Bun（`npm install -g bun`，位于 `~/.local/node/bin/bun`，在 `PATH` 中），`bun test` 与 `npm test` 均可直接使用，`bun run check` 会一次跑完测试、根/TUI/GUI 类型检查、格式检查和 GUI bundle 检查。其他机器未安装全局 Bun 时用 `npx bun test`。
 
 ## 已核对的 OpenCode API（运行时 2.6.6；类型包 @opencode/plugin 2.5.1）
 
@@ -65,12 +71,15 @@ npx prettier --check .     # 格式检查；docs/ 在 .prettierignore 中
 - `ctx.tool.transform` 的回调必须同步；工具用 JSON Schema 描述入参，`execute` 可 async，返回 `{ content }`。
 - `ctx.tool.transform` 中 `editor.namespace()` + `options.namespace` 生成 `memory_append` 与 `memory_search`。
 - `ctx.command.transform(editor => editor.add({ name, description, execute }))`，命令名不带 `/`；现有 `/memory-init`、`/memory-consolidate`、`/memory-search`。
-- 命令结果用 `ctx.session.synthetic(...)`（OpenCode 2.6.6 默认 `resume: true` 会唤醒 agent，这是命令即时显示结果的代价；`resume: false` 只入 inbox、不即时显示）；需要模型动手时用 `ctx.session.prompt(...)`。无需模型的手动搜索走 GUI 面板。
+- 命令结果用 `ctx.session.synthetic(...)`（OpenCode 2.6.6 默认 `resume: true` 会唤醒 agent；`resume: false` 只入 inbox、不即时显示）；需要模型动手时用 `ctx.session.prompt(...)`。`/memory-init`、`/memory-consolidate` 仍按此方式；**`/memory-search` 已改为 RPC `searchRequested` 事件桥接，不再调用 `synthetic`/`prompt`**，由 TUI/Desktop 订阅并打开面板调用 `search` RPC。
+- RPC 事件：服务端 `ctx.rpc.register` 返回的 `registration.events.emit(name, data)`；事件名线上类型 `rpc.project-memory.<name>`；事件数据必须是 object，不用 `pattern`/`oneOf`；事件只对在线订阅者投递、不重放。
+- TUI：`context.client.rpc(MemoryRpc)` 的 `.search(input, { location: { directory } })` 返回已解包 output，错误抛 `{ type, message }`；`.events.on("searchRequested", cb)` 返回取消函数；`context.ui.slot({ append: "session.panel", render: (panel) => <Show when={panel.name === ...}>... })`、`context.ui.panel.open(name, { presentation: "panel" })`、`context.ui.router.current()`、`context.data.session.get(id)`、`context.keymap.layer(...)`、`context.theme` 均在 `@opencode/plugin/tui` 2.6.6 类型中（真实 TUI 交互尚未实测）。
+- Desktop 事件：`ctx.GetService("Server").OnEvent("rpc.project-memory.searchRequested").Connect((event) => ...)`，`event` 含 `type/data/directory/serverId`，默认只收当前活动 server 事件，连接随窗口半区停止自动结束；`Layout.OpenPanel("main", { sessionId })` 可打开指定会话的面板。
 - `ctx.event.subscribe({ types, signal })` 返回 `AsyncIterable`，需后台消费并在 cleanup 中 abort。
 - `ctx` 没有 `log`；统一走 `src/log.ts`，`OPENCODE_PROJECT_MEMORY_DEBUG=1` 打开 debug。
 - `Plugin.define(p)` 只是 `return p`；入口用 `import type` + `satisfies Plugin.Plugin`，不要把 `@opencode/plugin` 改成值导入（会把它和 221 个传递依赖变成用户的安装成本）。
 - 已在 OpenCode 2.5.1 首次实测，当前运行时 2.6.6 已加载运行：本地目录插件加载、TS 源码直出、源文件改动触发插件重载；`context` 注入、`memory` 命名空间工具、`/memory-init` 与 `/memory-consolidate` 均可用（design.md 附录 B 的 V6/V7）。
-- GUI 开发依赖 @opencode/plugin 2.6.x 的类型与 `gui-experimental` schema；当前 devDependency 已是 `^2.6.6`、node_modules 已升级，`gui/` 需用自己的 tsconfig 继承 `@opencode/plugin/gui-experimental/tsconfig.json`（根 tsconfig 只含 `src`/`test`）。
+- GUI 开发依赖 @opencode/plugin 2.6.x 的类型与 `gui-experimental` schema；当前 devDependency 已是 `^2.6.6`、node_modules 已升级，`gui/` 需用自己的 tsconfig 继承 `@opencode/plugin/gui-experimental/tsconfig.json`（根 tsconfig 含 `src`/`test` 但排除 `src/tui.tsx`，TUI 用 `tsconfig.tui.json`）。
 
 ## 硬性约束（容易踩错）
 

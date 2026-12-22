@@ -14,6 +14,7 @@ function initialState(): GuiState {
       query: "",
       mode: "keyword",
       scope: "all",
+      limit: 20,
       degraded: false,
       hits: [],
       error: "",
@@ -111,6 +112,7 @@ function applySearchStarted(state: GuiState, request: GuiSearchRequest): GuiStat
       query: request.query,
       mode: request.mode,
       scope: request.scope,
+      limit: request.limit ?? state.search.limit,
       degraded: false,
       hits: [],
       error: "",
@@ -177,6 +179,45 @@ function applySearchFailure(state: GuiState, message: string): GuiState {
   }
 }
 
+/** 服务端事件拒绝（解析失败等）：切到搜索页并展示错误，清空旧结果。 */
+function applySearchRejected(state: GuiState, message: string): GuiState {
+  return {
+    ...state,
+    tab: "search",
+    search: {
+      ...state.search,
+      status: "error",
+      degraded: false,
+      hits: [],
+      error: message,
+    },
+  }
+}
+
+/**
+ * 解析并归一化 `searchRequested` 事件数据。
+ * 缺少有效 sessionID 时返回 undefined；其余字段做保守归一化，错误事件只要求 sessionID。
+ */
+function parseSearchEvent(raw: unknown): GuiSearchEvent | undefined {
+  if (!isRecord(raw)) return undefined
+  const sessionID = typeof raw.sessionID === "string" ? raw.sessionID : ""
+  if (sessionID === "") return undefined
+
+  const query = typeof raw.query === "string" ? raw.query.trim() : ""
+  const mode: GuiSearchMode =
+    raw.mode === "keyword" || raw.mode === "semantic" || raw.mode === "hybrid"
+      ? raw.mode
+      : "keyword"
+  const scope: GuiSearchScope =
+    raw.scope === "all" || raw.scope === "memory" || raw.scope === "daily" ? raw.scope : "all"
+  const limit =
+    typeof raw.limit === "number" && Number.isFinite(raw.limit) && raw.limit >= 1
+      ? Math.min(Math.floor(raw.limit), 50)
+      : 10
+  const error = typeof raw.error === "string" ? raw.error : ""
+  return { sessionID, query, mode, scope, limit, error }
+}
+
 /** 模式/范围切换时取消在途搜索的加载态，避免 loading 永久卡住。 */
 function cancelSearchLoading(state: GuiState): GuiState {
   if (state.search.status !== "loading") return state
@@ -199,6 +240,11 @@ function setSearchMode(state: GuiState, mode: GuiSearchMode): GuiState {
 /** 更新搜索范围。 */
 function setSearchScope(state: GuiState, scope: GuiSearchScope): GuiState {
   return { ...state, search: { ...state.search, scope } }
+}
+
+/** 更新搜索条数上限（供 `/memory-search --limit` 事件预设）。 */
+function setSearchLimit(state: GuiState, limit: number): GuiState {
+  return { ...state, search: { ...state.search, limit } }
 }
 
 /** 判断值是否为非空对象记录（数组也会被当作 object，调用方按需再排除）。 */
@@ -311,10 +357,13 @@ module.exports = {
   applySearchStarted,
   applySearchSuccess,
   applySearchFailure,
+  applySearchRejected,
+  parseSearchEvent,
   cancelSearchLoading,
   setTab,
   setSearchMode,
   setSearchScope,
+  setSearchLimit,
   parseRpcError,
   isRpcOk,
   rpcOutput,

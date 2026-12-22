@@ -14,6 +14,8 @@ function createController(deps: GuiControllerDeps): GuiController {
   let state: GuiState = controllerStateLib.initialState()
   let directory = ""
   let searchSeq = 0
+  // 事件指向尚未渲染的会话时先暂存，等该会话面板 render 绑定后再发起搜索。
+  let pendingSearch: { request: GuiSearchEvent; directory?: string } | undefined
 
   const actions: GuiPanelActions = {
     queryEditor: deps.queryEditor,
@@ -44,6 +46,9 @@ function createController(deps: GuiControllerDeps): GuiController {
     search() {
       runSearch()
     },
+    searchRequested(event, eventDirectory) {
+      handleSearchRequested(event, eventDirectory)
+    },
   }
 
   function getState(): GuiState {
@@ -57,6 +62,8 @@ function createController(deps: GuiControllerDeps): GuiController {
   function bindSession(sessionID: string, nextDirectory: string): void {
     directory = nextDirectory
     if (state.session === sessionID) return
+    // 切到其他会话时丢弃不属于该会话的待处理事件，避免过期事件稍后误触发。
+    if (pendingSearch && pendingSearch.request.sessionID !== sessionID) pendingSearch = undefined
     state = controllerStateLib.switchSession(state, sessionID)
     searchSeq++
   }
@@ -153,29 +160,36 @@ function createController(deps: GuiControllerDeps): GuiController {
   }
 
   /** 执行搜索：空查询直接提示；用序号标记本次请求，只接受最新一次响应。 */
-  function runSearch(): void {
+  function runSearch(overrides?: {
+    query?: string
+    mode?: GuiSearchMode
+    scope?: GuiSearchScope
+    limit?: number
+    directory?: string
+  }): void {
     const sessionID = state.session
     if (sessionID === "") return
 
-    const query = deps.queryEditor.Text().trim()
+    const query = (overrides?.query ?? deps.queryEditor.Text()).trim()
     if (query === "") {
       state = controllerStateLib.applySearchFailure(state, deps.i18n.T("search.queryRequired"))
       deps.fire()
       return
     }
 
-    const mode = state.search.mode
-    const scope = state.search.scope
-    const dir = directory
+    const mode = overrides?.mode ?? state.search.mode
+    const scope = overrides?.scope ?? state.search.scope
+    const limit = overrides?.limit ?? state.search.limit ?? 20
+    const dir = overrides?.directory ?? directory
     const seq = ++searchSeq
-    state = controllerStateLib.applySearchStarted(state, { query, mode, scope })
+    state = controllerStateLib.applySearchStarted(state, { query, mode, scope, limit })
     deps.fire()
 
     deps.spawn(async () => {
       try {
         const res = await deps.rpc(
           "search",
-          { sessionID, query, mode, scope, limit: 20 },
+          { sessionID, query, mode, scope, limit },
           rpcOptions(dir),
         )
         if (seq !== searchSeq || state.session !== sessionID) return
@@ -195,9 +209,54 @@ function createController(deps: GuiControllerDeps): GuiController {
     })
   }
 
-  /** 面板渲染前调用：绑定会话并触发必要的首次加载。 */
+  /** 处理服务端 `/memory-search` 事件：会话未绑定时暂存，绑定后预设参数并搜索。 */
+  function handleSearchRequested(event: GuiSearchEvent, eventDirectory?: string): void {
+    if (event.sessionID === "") return
+    if (state.session !== event.sessionID) {
+      pendingSearch = { request: event, directory: eventDirectory }
+      return
+    }
+    applySearchRequest(event, directory !== "" ? directory : eventDirectory)
+  }
+
+  /** 在已绑定会话上应用搜索事件：预设输入框/标签页/参数，错误事件只展示错误。 */
+  function applySearchRequest(event: GuiSearchEvent, dir: string | undefined): void {
+    searchSeq++
+    if (event.error !== "") {
+      if (event.query !== "") deps.queryEditor.SetText(event.query)
+      state = controllerStateLib.applySearchRejected(state, event.error)
+      deps.fire()
+      return
+    }
+
+    const query = event.query.trim()
+    state = controllerStateLib.setTab(state, "search")
+    state = controllerStateLib.setSearchMode(state, event.mode)
+    state = controllerStateLib.setSearchScope(state, event.scope)
+    state = controllerStateLib.setSearchLimit(state, event.limit)
+    if (query === "") {
+      state = controllerStateLib.applySearchRejected(state, deps.i18n.T("search.queryRequired"))
+      deps.fire()
+      return
+    }
+    deps.queryEditor.SetText(query)
+    runSearch({
+      query,
+      mode: event.mode,
+      scope: event.scope,
+      limit: event.limit,
+      directory: dir,
+    })
+  }
+
+  /** 面板渲染前调用：绑定会话、消费待处理搜索事件并触发必要的首次加载。 */
   function render(sessionID: string, nextDirectory: string): void {
     bindSession(sessionID, nextDirectory)
+    if (pendingSearch && pendingSearch.request.sessionID === sessionID) {
+      const pending = pendingSearch
+      pendingSearch = undefined
+      applySearchRequest(pending.request, nextDirectory)
+    }
     ensureOverview(sessionID)
     ensureDaily(sessionID, directory)
   }

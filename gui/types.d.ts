@@ -48,6 +48,17 @@ interface GuiSearchRequest {
   query: string
   mode: GuiSearchMode
   scope: GuiSearchScope
+  limit?: number
+}
+
+/** 归一化后的服务端 `searchRequested` 事件负载。 */
+interface GuiSearchEvent {
+  sessionID: string
+  query: string
+  mode: GuiSearchMode
+  scope: GuiSearchScope
+  limit: number
+  error: string
 }
 
 /** 面板完整状态：当前会话、标签页及三块数据的加载状态。 */
@@ -61,6 +72,7 @@ interface GuiState {
     query: string
     mode: GuiSearchMode
     scope: GuiSearchScope
+    limit: number
     degraded: boolean
     hits: GuiSearchHit[]
     error: string
@@ -76,6 +88,8 @@ interface GuiPanelActions {
   setMode(mode: GuiSearchMode): void
   setScope(scope: GuiSearchScope): void
   search(): void
+  /** 处理服务端 `/memory-search` 事件：绑定会话后预设参数并触发搜索。 */
+  searchRequested(event: GuiSearchEvent, directory?: string): void
 }
 
 /** 注入给控制器的宿主能力与回调。 */

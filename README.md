@@ -11,7 +11,7 @@ Project-scoped, file-based, local-first long-term memory for [OpenCode](https://
 - **Readable and editable**: memory is just two Markdown files, not an opaque database.
 - **Local and private**: zero runtime dependencies, zero network requests, no subprocesses.
 - **Cache-friendly**: `MEMORY.md` is injected once per session as byte-stable text.
-- **Desktop GUI**: an experimental read-only panel for browsing memory and daily logs and searching by keyword.
+- **Desktop GUI and TUI panel**: read-only side panels for browsing memory and daily logs and searching by keyword; `/memory-search` opens the panel without starting a model turn.
 
 > This is **not** the unrelated npm package `opencode-project-memory`. That is a legacy V1 package that does not work with OpenCode 2.x.
 
@@ -32,6 +32,7 @@ Project-scoped, file-based, local-first long-term memory for [OpenCode](https://
 
 - OpenCode 2.x server (`>= 2.3.0`).
 - For the Desktop GUI: OpenCode Desktop 2.6.x (GUI contract 1.22, verified with 2.6.6). If the host does not support the contract, the GUI is skipped and server features keep working.
+- For the TUI panel: an OpenCode 2.6.x TUI host that supports `./tui` plugins. Older hosts still load server features; `/memory-search` can only open a panel where a client is subscribed.
 - For development: Node.js 20+ and Bun (tests run under Bun).
 
 ## Installation
@@ -100,19 +101,21 @@ See the [OpenCode plugin documentation](https://opencode.ai/docs/plugins/) for d
 
 ### Tools and commands
 
-| Name                         | Description                                                                                                                                                                                 |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `memory_append`              | Appends a `- HH:MM — ...` entry to the daily log for today (or an optional `date`, `YYYY-MM-DD`, not in the future). Passing `target="memory"` is rejected with a hint to use Edit instead. |
-| `/memory-init`               | Idempotently creates `MEMORY.md`, today's daily log, and checks `.gitignore`.                                                                                                               |
-| `/memory-consolidate [days]` | Reads the last N days of daily logs (default 7, max 90), then asks the current model to merge and deduplicate them into `MEMORY.md` using Edit.                                             |
+| Name                         | Description                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `memory_append`              | Appends a `- HH:MM — ...` entry to the daily log for today (or an optional `date`, `YYYY-MM-DD`, not in the future). Passing `target="memory"` is rejected with a hint to use Edit instead.                                                                                                                                                                                                       |
+| `memory_search`              | Searches `MEMORY.md` and daily logs by keyword; supports `mode` (`keyword`, `semantic`, `hybrid`), `scope` (`all`, `memory`, `daily`), and `limit` (default 10, max 50). Returns path, line range, title/date, and snippet; `semantic`/`hybrid` degrade to keyword results with a notice.                                                                                                         |
+| `/memory-init`               | Idempotently creates `MEMORY.md`, today's daily log, and checks `.gitignore`.                                                                                                                                                                                                                                                                                                                     |
+| `/memory-consolidate [days]` | Reads the last N days of daily logs (default 7, max 90), then asks the current model to merge and deduplicate them into `MEMORY.md` using Edit.                                                                                                                                                                                                                                                   |
+| `/memory-search <query>`     | Supports `--scope=all\|memory\|daily`, `--mode=keyword\|semantic\|hybrid`, and `--limit=N`. The server only parses the flags and emits an RPC `searchRequested` event; the TUI or Desktop panel opens, prefilled with the query/options, and runs the search through RPC. It does not call `synthetic` or start a model turn. Invalid flags or an empty query are shown in the panel as an error. |
 
-There are no extra read or search tools: use the built-in Read, Grep, and Edit tools for `MEMORY.md`, and Read for daily logs. Consolidation is performed by the current model, so review the resulting diff before committing it.
+There are no extra read/list tools: use the built-in Read, Grep, and Edit tools for `MEMORY.md`, and Read for daily logs. Consolidation is performed by the current model, so review the resulting diff before committing it.
 
 ### Desktop GUI (0.2.0, experimental)
 
 OpenCode Desktop 2.6.x can load an optional read-only **Project Memory** panel from the plugin:
 
-- Open it from the **Memory** entry in the left sidebar or the **Open project memory** command (`project-memory.open`).
+- Open it from the **Memory** entry in the left sidebar, the **Open project memory** command (`project-memory.open`), or run `/memory-search` in a session (the plugin subscribes to `rpc.project-memory.searchRequested` and opens the panel for that session with the query, mode, scope, and limit prefilled).
 - **Memory** tab shows the full `MEMORY.md` and its character count.
 - **Daily logs** tab lists daily files with entry counts and renders the selected day.
 - **Search** tab queries memory and daily logs by keyword through the server, showing path, line range, and snippet. `keyword` mode works; requesting `semantic` or `hybrid` currently degrades to keyword results with a visible notice (`degraded: true`).
@@ -121,6 +124,10 @@ OpenCode Desktop 2.6.x can load an optional read-only **Project Memory** panel f
 - UI strings are localized in English and Simplified Chinese.
 
 If the Desktop version does not support GUI contract 1.22, the GUI simply does not load; context injection, `memory_append`, and slash commands are unaffected.
+
+### TUI panel (0.2.0)
+
+The package also exports `./tui`. The TUI plugin automatically subscribes to the same `searchRequested` RPC event, opens a read-only side panel (`session.panel`, name `project-memory.search`) when the event belongs to the current session and location, and fetches results through the server `search` RPC. The panel shows the query/mode/scope/limit, loading, empty, error, and degraded states, plus hit paths, line ranges, headings/dates, and snippets. Use arrow keys or `k`/`j` to move, `PgUp`/`PgDn` to scroll, `r` to retry, `f` to toggle fullscreen, and `Esc`/`q` to close. It is read-only and makes no direct file or network access. The TUI panel requires an OpenCode 2.6.x host with TUI plugin support; real TUI interaction should be verified in the target host before release.
 
 ## Configuration
 
@@ -163,6 +170,7 @@ No `git` subprocess is spawned; resolution uses filesystem reads only.
 npm install
 npx bun test                              # or: bun test
 npx tsc --noEmit
+npx tsc --noEmit -p tsconfig.tui.json
 npx tsc --noEmit -p gui/tsconfig.json
 npx prettier --check .
 node scripts/check-gui-bundle.mjs
@@ -174,7 +182,7 @@ Design details: [`docs/design.md`](./docs/design.md) · Requirements and accepta
 
 ## Roadmap
 
-- **0.2.0**: read-only Desktop GUI and local keyword search (current development line).
+- **0.2.0**: read-only Desktop GUI and TUI panel, `/memory-search` RPC event bridge, and local keyword search (current development line; release waits for vector search).
 - **Future**: semantic and hybrid search built on the reserved `SearchProvider` / `EmbeddingProvider` interfaces (with an optional `<memory root>/.index/` cache), and write actions in the GUI.
 
 The 0.2.0 release does not create `.index/`, does not bundle embedding models, and does not make network requests.

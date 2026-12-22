@@ -19,6 +19,7 @@ interface RpcCall {
 
 interface ControllerState {
   session: string
+  tab: "memory" | "daily" | "search"
   overview: {
     status: "idle" | "loading" | "ready" | "error"
     data?: { projectRoot: string; memory: string; memoryChars: number; daily: unknown[] }
@@ -35,6 +36,7 @@ interface ControllerState {
     query: string
     mode: "keyword" | "semantic" | "hybrid"
     scope: "all" | "memory" | "daily"
+    limit: number
     degraded: boolean
     hits: Array<{ path: string; chunkID: string; snippet: string }>
     error: string
@@ -50,13 +52,24 @@ interface Controller {
     setMode(mode: "keyword" | "semantic" | "hybrid"): void
     setScope(scope: "all" | "memory" | "daily"): void
     search(): void
+    searchRequested(
+      event: {
+        sessionID: string
+        query: string
+        mode: "keyword" | "semantic" | "hybrid"
+        scope: "all" | "memory" | "daily"
+        limit: number
+        error: string
+      },
+      directory?: string,
+    ): void
   }
   render(sessionID: string, directory: string): void
   focus(sessionID: string, directory: string): void
 }
 
 interface ControllerDeps {
-  queryEditor: { Text(): string }
+  queryEditor: { Text(): string; SetText(text: string): void }
   i18n: { T(key: string): string }
   rpc(method: string, input: unknown, options?: { directory?: string }): Promise<RpcResponse>
   spawn(run: () => Promise<void>): void
@@ -90,7 +103,12 @@ function createHarness(
   let query = ""
 
   const controller = createController({
-    queryEditor: { Text: () => query },
+    queryEditor: {
+      Text: () => query,
+      SetText: (value: string) => {
+        query = value
+      },
+    },
     i18n: { T: (key) => key },
     rpc: (method, input, options) => {
       calls.push({ method, input, options })
@@ -109,6 +127,9 @@ function createHarness(
     calls,
     setQuery(value: string) {
       query = value
+    },
+    getQuery() {
+      return query
     },
     fires: () => fires,
     async flush() {
@@ -406,5 +427,265 @@ describe("gui controller", () => {
     await harness.flush()
     expect(harness.controller.getState().search.status).toBe("idle")
     expect(harness.controller.getState().search.degraded).toBe(false)
+  })
+
+  test("收到当前会话的搜索事件后预设查询与参数并触发搜索", async () => {
+    const searchDeferred = deferred<RpcResponse>()
+    const harness = createHarness(async (method) => {
+      if (method === "overview") {
+        return {
+          ok: true,
+          json: {
+            output: { projectRoot: "/repo", memory: "", memoryChars: 0, daily: [] },
+          },
+        }
+      }
+      if (method === "search") return searchDeferred.promise
+      return { ok: true, json: { output: {} } }
+    })
+
+    harness.controller.render("s1", "/repo")
+    await harness.flush()
+    harness.setQuery("old")
+    harness.controller.actions.searchRequested(
+      {
+        sessionID: "s1",
+        query: " deploy ",
+        mode: "semantic",
+        scope: "daily",
+        limit: 3,
+        error: "",
+      },
+      "/repo",
+    )
+
+    expect(harness.getQuery()).toBe("deploy")
+    expect(harness.controller.getState().tab).toBe("search")
+    expect(harness.controller.getState().search).toMatchObject({
+      query: "deploy",
+      mode: "semantic",
+      scope: "daily",
+      limit: 3,
+      status: "loading",
+    })
+    expect(harness.calls.find((call) => call.method === "search")).toEqual({
+      method: "search",
+      input: {
+        sessionID: "s1",
+        query: "deploy",
+        mode: "semantic",
+        scope: "daily",
+        limit: 3,
+      },
+      options: { directory: "/repo" },
+    })
+
+    searchDeferred.resolve({
+      ok: true,
+      json: { output: { mode: "keyword", degraded: true, hits: [] } },
+    })
+    await harness.flush()
+    expect(harness.controller.getState().search.status).toBe("ready")
+    expect(harness.controller.getState().search.degraded).toBe(true)
+  })
+
+  test("收到错误事件切到搜索页并显示错误，不发起搜索", async () => {
+    const harness = createHarness(async (method) => {
+      if (method === "overview") {
+        return {
+          ok: true,
+          json: {
+            output: { projectRoot: "/repo", memory: "", memoryChars: 0, daily: [] },
+          },
+        }
+      }
+      return { ok: true, json: { output: {} } }
+    })
+
+    harness.controller.render("s1", "/repo")
+    await harness.flush()
+    harness.controller.actions.searchRequested(
+      {
+        sessionID: "s1",
+        query: "",
+        mode: "keyword",
+        scope: "all",
+        limit: 10,
+        error: "用法：/memory-search <关键词>",
+      },
+      "/repo",
+    )
+    await harness.flush()
+
+    expect(harness.controller.getState().tab).toBe("search")
+    expect(harness.controller.getState().search.status).toBe("error")
+    expect(harness.controller.getState().search.error).toContain("用法：/memory-search")
+    expect(harness.calls.filter((call) => call.method === "search")).toHaveLength(0)
+  })
+
+  test("其他会话的搜索事件暂存到该会话 render，且不污染当前会话", async () => {
+    const harness = createHarness(async (method) => {
+      if (method === "overview") {
+        return {
+          ok: true,
+          json: {
+            output: { projectRoot: "/repo", memory: "", memoryChars: 0, daily: [] },
+          },
+        }
+      }
+      if (method === "search") {
+        return { ok: true, json: { output: { mode: "keyword", degraded: false, hits: [] } } }
+      }
+      return { ok: true, json: { output: {} } }
+    })
+
+    harness.controller.render("s1", "/repo")
+    await harness.flush()
+    harness.controller.actions.searchRequested(
+      {
+        sessionID: "s2",
+        query: "deploy",
+        mode: "keyword",
+        scope: "memory",
+        limit: 5,
+        error: "",
+      },
+      "/other",
+    )
+    await harness.flush()
+    expect(harness.controller.getState().session).toBe("s1")
+    expect(harness.controller.getState().tab).toBe("memory")
+    expect(harness.calls.filter((call) => call.method === "search")).toHaveLength(0)
+
+    harness.controller.render("s2", "/other")
+    await harness.flush()
+    expect(harness.controller.getState().session).toBe("s2")
+    expect(harness.controller.getState().tab).toBe("search")
+    expect(harness.getQuery()).toBe("deploy")
+    expect(harness.calls.find((call) => call.method === "search")).toEqual({
+      method: "search",
+      input: {
+        sessionID: "s2",
+        query: "deploy",
+        mode: "keyword",
+        scope: "memory",
+        limit: 5,
+      },
+      options: { directory: "/other" },
+    })
+  })
+
+  test("切到第三个会话时丢弃不属于它的待处理搜索事件", async () => {
+    const harness = createHarness(async (method) => {
+      if (method === "overview") {
+        return {
+          ok: true,
+          json: {
+            output: { projectRoot: "/repo", memory: "", memoryChars: 0, daily: [] },
+          },
+        }
+      }
+      return { ok: true, json: { output: {} } }
+    })
+
+    harness.controller.render("s1", "/repo")
+    await harness.flush()
+    harness.controller.actions.searchRequested(
+      {
+        sessionID: "s2",
+        query: "deploy",
+        mode: "keyword",
+        scope: "all",
+        limit: 10,
+        error: "",
+      },
+      "/other",
+    )
+    harness.controller.render("s3", "/third")
+    await harness.flush()
+    expect(harness.controller.getState().session).toBe("s3")
+    expect(harness.controller.getState().tab).toBe("memory")
+    expect(harness.calls.filter((call) => call.method === "search")).toHaveLength(0)
+  })
+
+  test("新搜索事件取消在途搜索，旧响应不覆盖新结果", async () => {
+    const first = deferred<RpcResponse>()
+    const second = deferred<RpcResponse>()
+    let searchCount = 0
+    const harness = createHarness(async (method) => {
+      if (method === "overview") {
+        return {
+          ok: true,
+          json: {
+            output: { projectRoot: "/repo", memory: "", memoryChars: 0, daily: [] },
+          },
+        }
+      }
+      if (method === "search") {
+        searchCount++
+        return searchCount === 1 ? first.promise : second.promise
+      }
+      return { ok: true, json: { output: {} } }
+    })
+
+    harness.controller.render("s1", "/repo")
+    await harness.flush()
+    harness.setQuery("old")
+    harness.controller.actions.search()
+    harness.controller.actions.searchRequested({
+      sessionID: "s1",
+      query: "new",
+      mode: "keyword",
+      scope: "daily",
+      limit: 2,
+      error: "",
+    })
+    expect(harness.controller.getState().search.query).toBe("new")
+
+    first.resolve({
+      ok: true,
+      json: {
+        output: {
+          mode: "keyword",
+          degraded: false,
+          hits: [
+            {
+              path: "/repo/old.md",
+              chunkID: "old",
+              source: "keyword",
+              score: 1,
+              lines: [1, 1],
+              snippet: "old",
+            },
+          ],
+        },
+      },
+    })
+    await harness.flush()
+    expect(harness.controller.getState().search.status).toBe("loading")
+    expect(harness.controller.getState().search.hits).toEqual([])
+
+    second.resolve({
+      ok: true,
+      json: {
+        output: {
+          mode: "keyword",
+          degraded: false,
+          hits: [
+            {
+              path: "/repo/new.md",
+              chunkID: "new",
+              source: "keyword",
+              score: 1,
+              lines: [1, 1],
+              snippet: "new",
+            },
+          ],
+        },
+      },
+    })
+    await harness.flush()
+    expect(harness.controller.getState().search.status).toBe("ready")
+    expect(harness.controller.getState().search.hits[0]?.chunkID).toBe("new")
   })
 })

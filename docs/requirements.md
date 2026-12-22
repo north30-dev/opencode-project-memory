@@ -2,9 +2,9 @@
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | v1.2 |
-| 日期 | 2026-12-21 |
-| 状态 | 0.1.0 已实现；GUI 与检索为规划中 |
+| 文档版本 | v1.3 |
+| 日期 | 2026-12-22 |
+| 状态 | 0.1.0 已实现；0.2.0（Desktop GUI + TUI 面板 + 关键词检索）已实现，待真实宿主实测后统一发布 |
 | 目标版本 | 0.2.0（GUI + 关键词检索）；后续版本（向量检索） |
 | 关联文档 | [方案设计](./design.md) |
 
@@ -167,7 +167,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-5.3 | `/memory-consolidate [days]`：让 AI 读取最近 N 天 daily，合并去重改写 `MEMORY.md` | P1 |
 | FR-5.4 | `days` 默认 7，上限 90；非法值回落默认值并说明 | P1 |
 | FR-5.5 | 无日志时不产生任何写入，仅回复"无可整理内容" | P1 |
-| FR-5.6 | `/memory-search <query> [--scope=all\|memory\|daily] [--mode=keyword\|semantic\|hybrid] [--limit=N]`：调用关键词检索并以合成消息返回路径、行号与片段；空查询返回用法，非法参数返回明确提示 | P1 |
+| FR-5.6 | `/memory-search <query> [--scope=all\|memory\|daily] [--mode=keyword\|semantic\|hybrid] [--limit=N]`：服务端解析参数并通过 RPC `searchRequested` 事件通知 TUI/Desktop 打开侧面板展示检索结果，**不得调用 `ctx.session.synthetic` / `ctx.session.prompt` 触发模型回合**；空查询或非法参数通过事件把错误/用法交给客户端展示；RPC 不可用或事件发送失败时记录日志 | P1 |
 
 ### FR-6 配置
 
@@ -207,6 +207,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-9.7 | 文案走宿主 i18n，提供 `locales/zh.json` 与 `locales/en.json`，缺失时回退 en | P2 |
 | FR-9.8 | 目标宿主为 OpenCode Desktop 2.6.x（GUI contract 1.22）；宿主不支持时 GUI 不加载，服务端功能不受影响 | P0 |
 | FR-9.9 | GUI 页面使用宿主提供的 `ui.*` 声明式节点与 `ctx.CreateSignal()`，不引入 React/Solid 等前端框架，不增加打包步骤 | P0 |
+| FR-9.10 | GUI 订阅 `rpc.project-memory.searchRequested` 事件：预设搜索框、模式/范围/上限并切到搜索页触发搜索；错误事件展示错误；通过 `Layout.OpenPanel("main", { sessionId })` 打开事件所属会话的面板，不把其他会话的事件套到当前面板；连接随窗口半区停止自动结束 | P0 |
 
 ### FR-10 RPC 与检索（0.2.0，预留向量检索）
 
@@ -224,6 +225,18 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-10.10 | 写入类 RPC（`appendDaily`、`consolidate`）在 0.2.0 不提供；后续实现时复用 `memory/store.ts` 的追加与原子写 | P1 |
 | FR-10.11 | 向量索引目录固定为 `<记忆根>/.index/`，索引 schema 带版本号与嵌入模型标识；0.2.0 不创建 | P2 |
 | FR-10.12 | 检索层以 `SearchProvider` / `EmbeddingProvider` 接口隔离；0.2.0 只有 `KeywordProvider` | P0 |
+| FR-10.13 | RPC 事件至少包含 `updated`（`{ path }`）与 `searchRequested`（对象数据：必填 `sessionID`，可选 `query`/`mode`/`scope`/`limit`/`error`）；事件数据必须为 object，不使用 `pattern`/`oneOf` 等宿主校验可能不兼容的关键字 | P0 |
+
+### FR-11 TUI 插件（0.2.0）
+
+| ID | 需求 | 优先级 |
+|---|---|---|
+| FR-11.1 | 通过 `package.json` 的 `./tui` 导出 TUI 插件入口，使用 `@opencode/plugin/tui` 的 `Plugin.define({ id, setup })` 风格；仅作为 devDependency 使用类型，OpenTUI/Solid 由宿主提供（`peerDependencies` 均为可选） | P0 |
+| FR-11.2 | `setup` 自动订阅 RPC `searchRequested` 事件，返回 cleanup 取消订阅；只处理当前 TUI location 且当前会话匹配的事件，避免跨会话串数据 | P0 |
+| FR-11.3 | 通过 `context.ui.slot({ append: "session.panel" })` 注册带插件前缀的面板名（`project-memory.search`），收到事件后用 `context.ui.panel.open(name, { presentation: "panel" })` 打开当前会话侧面板 | P0 |
+| FR-11.4 | 面板只读展示查询词与 `mode`/`scope`/`limit`、loading/空结果/错误/`degraded` 降级提示、命中列表（路径:行号、heading/date、片段）；数据经 `context.client.rpc(MemoryRpc).search(...)` 获取，不直接读写文件 | P0 |
+| FR-11.5 | 面板请求必须做序号竞态处理（旧响应不得覆盖新查询），并支持键盘上下移动/滚动/全屏/关闭及关闭入口，使用 `context.theme` 语义 token 适配主题 | P0 |
+| FR-11.6 | 0.2.0 TUI 面板只读，不提供写入、不注册本地 `/memory-search` 斜杠命令（搜索由服务端命令事件触发） | P1 |
 
 
 ---
@@ -232,13 +245,13 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 
 | ID | 需求 | 指标 |
 |---|---|---|
-| NFR-1 | 零运行时依赖 | 无 `dependencies`（`@opencode/plugin` 仅作类型检查的 devDependency）；0.2.0 不引入向量库、嵌入模型、数据库；向量阶段若需引入，必须先修订本条 |
-| NFR-2 | 无网络请求 | 服务端与 GUI 代码中不得出现 `fetch` / `http` / `net` 调用；0.2.0 的检索完全本地。向量阶段若改用远程嵌入，必须先修订本条 |
+| NFR-1 | 零运行时依赖 | 无 `dependencies`（`@opencode/plugin`、`@opencode/theme`、`@opentui/core`、`@opentui/solid`、`solid-js` 均只作类型检查/测试用 devDependency；OpenTUI/Solid 以可选 `peerDependencies` 声明由宿主提供，不随本包安装）；0.2.0 不引入向量库、嵌入模型、数据库；向量阶段若需引入，必须先修订本条 |
+| NFR-2 | 无网络请求 | 服务端、TUI 与 GUI 代码中不得出现 `fetch` / `http` / `net` 调用；0.2.0 的检索完全本地。向量阶段若改用远程嵌入，必须先修订本条 |
 | NFR-3 | 包体积 | 解压后 < 50 KB（含 `gui/`） |
 | NFR-4 | 跨平台 | Linux / macOS / Windows 均可加载；路径处理不依赖 `/` 硬编码 |
 | NFR-5 | 注入成本 | 每个会话只在启动时写入一次注入内容，避免每步重复计算；注入体积取决于 `MEMORY.md` 实际大小 |
 | NFR-6 | 写入安全 | 追加不覆盖；整文件重写必须"临时文件 + rename"；不执行删除 |
-| NFR-7 | 兼容性 | 服务端 OpenCode ≥ 2.3.0；GUI 需要 OpenCode Desktop 2.6.x（contract 1.22），桌面端与服务端版本不一致时仅 GUI 不加载 |
+| NFR-7 | 兼容性 | 服务端 OpenCode ≥ 2.3.0；GUI 需要 OpenCode Desktop 2.6.x（contract 1.22），桌面端与服务端版本不一致时仅 GUI 不加载；TUI 插件需要支持 `./tui` 插件的 OpenCode 2.6.x，旧宿主仅加载服务端，`/memory-search` 事件无人消费时记录日志 |
 | NFR-8 | 可测试性 | 路径解析、选项解析、注入文本生成、追加格式、分块、检索排序均为纯函数或可注入依赖，可单测 |
 | NFR-9 | 代码质量 | TypeScript strict；无 `any`；无 `console.log` 调试残留（日志走统一封装） |
 | NFR-10 | 启动开销 | `setup()` 内不做全盘扫描、不读 `daily/` 目录；检索索引只在首次搜索时按需构建 |
@@ -255,7 +268,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | 向量检索直接落地到 0.2.0 | 0.2.0 先完成 GUI 与关键词检索；接口与分块已为向量预留，避免一次改动同时引入嵌入依赖 |
 | GUI 直接读写工作区文件 | 远程模式下 GUI 只能访问来源 server；所有文件访问必须经 RPC |
 | GUI 内的写操作（0.2.0） | 先验证只读面板与检索；写入涉及权限、并发与确认流程，放到后续版本 |
-| TUI 面板 | 与命令行工作方式重复；GUI 已覆盖可视化需求 |
+| TUI 面板写操作（0.2.0） | 先验证只读侧面板与事件桥接；写入留到后续版本 |
 | 云端同步 / 多机漫游 | 与"不进 Git、纯本地"的定位冲突；需要时用户自己用 Syncthing/私有仓库 |
 | 自动捕获对话内容 | "什么值得记"是策略问题，靠规则引导 + AI 主动调用，比猜测可靠 |
 | 多用户 / 团队共享记忆 | 记忆是个人工作产物，共享会带来权限与污染问题 |
@@ -289,7 +302,9 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | AC-18 | 服务端插件加载失败 | GUI 不出现，服务端其他功能与记忆文件不受影响 |
 | AC-19 | 0.2.0 断网运行 | 面板与关键词检索正常工作，无任何网络请求 |
 | AC-20 | 会话中让 AI 查找某条历史记录或约定 | AI 调用 `memory_search`，返回匹配的路径、行号与片段；`semantic`/`hybrid` 请求给出降级说明且仍返回关键词结果 |
-| AC-21 | 执行 `/memory-search deploy --scope=daily` | 返回匹配的 daily 路径、行号与片段；空查询显示用法 |
+| AC-21 | 执行 `/memory-search deploy --scope=daily` | 服务端仅发出 `searchRequested` 事件，不调用 `synthetic`/`prompt`、不触发模型回合；TUI 或 Desktop 收到后打开搜索侧面板并展示匹配的 daily 路径、行号与片段；空查询/非法参数在面板中显示用法或错误 |
+| AC-22 | 在 TUI 当前会话执行 `/memory-search` | 当前会话侧面板打开，显示 loading、结果/空结果/错误/降级提示与片段；键盘可移动/滚动/关闭；旧查询响应不覆盖新查询；其他会话的事件不会污染当前面板 |
+| AC-23 | Desktop 当前打开其他会话时执行 `/memory-search` | Desktop 订阅事件后打开事件所属会话的「项目记忆」面板，切到搜索页并预设查询、模式、范围、上限后展示结果（错误事件只显示错误），仍只使用 `server-rpc` |
 
 ---
 
@@ -326,6 +341,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | D-10 | GUI 数据访问方式 | 薄视图 + 服务端 RPC；GUI 不直接读写文件 |
 | D-11 | GUI 技术形态 | 宿主 `ui.*` 声明式节点 + `ctx.CreateSignal()`，不使用 React/Solid，不增加打包步骤 |
 | D-12 | GUI 兼容目标 | OpenCode Desktop 2.6.x / contract 1.22；服务端继续保持 2.3.0+ 兼容 |
+| D-13 | `/memory-search` 的结果展示方式 | 服务端保留命令但只解析参数并 emit RPC `searchRequested` 事件；TUI 与 Desktop 自动订阅并打开各自只读侧面板调用 `search` RPC。不使用客户端本地重复斜杠命令，也不使用会唤醒模型的 `ctx.session.synthetic` |
 
 ---
 

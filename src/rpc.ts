@@ -1,9 +1,11 @@
 /**
- * GUI 数据 RPC（id: `project-memory`）。
+ * 客户端数据 RPC（id: `project-memory`）。
  *
- * GUI 只申请 `server-rpc` 能力，所有读数据都经这里回到服务端解析会话路径；
+ * Desktop GUI 与 TUI 插件都经这里回到服务端解析会话路径；
  * 提供 `overview`（MEMORY.md 全文 + daily 列表）、`readDaily`（某天日志）
- * 与 `search`（复用共享检索层）。每个输入都携带 `sessionID` 以确定项目作用域。
+ * 与 `search`（复用共享检索层）。`searchRequested` 事件把 `/memory-search`
+ * 的解析结果桥接给客户端，由客户端自行订阅、打开面板并调用 `search`，
+ * 从而避免命令通过 `ctx.session.synthetic` 触发模型回合。
  */
 import { stat } from "node:fs/promises"
 import type { Plugin } from "@opencode/plugin"
@@ -40,6 +42,19 @@ export interface ReadDailyOutput {
   readonly content: string
 }
 
+/**
+ * `searchRequested` 事件负载：服务端 `/memory-search` 解析后的参数，
+ * 或解析/发送失败时的错误文案。字段除 `sessionID` 外均可选，便于错误事件只带 `error`。
+ */
+export type SearchRequestedEvent = {
+  readonly sessionID: string
+  readonly query?: string
+  readonly mode?: SearchMode
+  readonly scope?: SearchScope
+  readonly limit?: number
+  readonly error?: string
+}
+
 /** 构造单字段错误响应 schema，避免各方法重复描述。 */
 const errorSchema = (property: string) => ({
   type: "object",
@@ -48,8 +63,8 @@ const errorSchema = (property: string) => ({
 })
 
 /**
- * RPC 契约定义：输入/输出 JSON Schema + 错误码 + `updated` 事件。
- * 修改 schema 时需同步 GUI 与测试。
+ * RPC 契约定义：输入/输出 JSON Schema + 错误码 + `updated`/`searchRequested` 事件。
+ * 修改 schema 时需同步 TUI、GUI 与测试。
  */
 export const MemoryRpc = Rpc.define({
   id: "project-memory",
@@ -162,21 +177,46 @@ export const MemoryRpc = Rpc.define({
         required: ["path"],
       },
     },
+    searchRequested: {
+      schema: {
+        type: "object",
+        properties: {
+          sessionID: { type: "string", minLength: 1 },
+          query: { type: "string" },
+          mode: { type: "string", enum: MODES },
+          scope: { type: "string", enum: SCOPES },
+          limit: { type: "number" },
+          error: { type: "string" },
+        },
+        required: ["sessionID"],
+      },
+    },
   },
 })
 
 /** 根据 sessionID 解析项目记忆路径；无法定位时返回 undefined。 */
 export type PathResolver = (sessionID: string) => Promise<MemoryPaths | undefined>
 
+/** 插件内部可用的 RPC 事件发送器；当前只暴露 `/memory-search` 使用的 `searchRequested`。 */
+export interface MemoryRpcEvents {
+  emit(name: "searchRequested", data: SearchRequestedEvent): Promise<void>
+}
+
+/** registerMemoryRpc 的返回句柄：cleanup 注销注册，命令通过 events.emit 广播搜索事件。 */
+export interface MemoryRpcRegistration {
+  dispose(): Promise<void>
+  readonly events: MemoryRpcEvents
+}
+
 /**
  * 注册 RPC 并把 handler 绑定到路径解析器。
- * 返回的句柄在插件 cleanup 时调用 dispose 注销。
+ * 返回的句柄在插件 cleanup 时调用 dispose 注销；events.emit 供命令桥接客户端。
  */
 export async function registerMemoryRpc(
   ctx: Pick<Plugin.Context, "rpc">,
   getPaths: PathResolver,
-): Promise<{ dispose: () => Promise<void> }> {
-  return ctx.rpc.register(MemoryRpc, {
+): Promise<MemoryRpcRegistration> {
+  const registration = await ctx.rpc.register(MemoryRpc, {
     // overview：返回当前会话项目的 MEMORY.md 与 daily 摘要列表。
     overview: async (rawInput, context) => {
       const sessionID = readStringField(rawInput, "sessionID")
@@ -280,6 +320,13 @@ export async function registerMemoryRpc(
       }
     },
   })
+
+  return {
+    dispose: () => registration.dispose(),
+    events: {
+      emit: (name, data) => registration.events.emit(name, data),
+    },
+  }
 }
 
 /** overview 的数据组装：MEMORY.md 全文 + daily 列表（条目数需要读文件）。 */

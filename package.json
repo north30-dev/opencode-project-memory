@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./rpc": "./src/rpc.ts",
-    "./gui-experimental": "./gui/plugin.toml"
+    "./gui-experimental": "./gui/plugin.toml",
+    "./tui": "./src/tui.tsx"
   },
   "types": "./src/index.ts",
   "files": [
@@ -23,13 +24,33 @@
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "bun test && tsc --noEmit && tsc --noEmit -p gui/tsconfig.json && prettier --check . && node scripts/check-gui-bundle.mjs"
+    "check": "bun test && tsc --noEmit && tsc --noEmit -p tsconfig.tui.json && tsc --noEmit -p gui/tsconfig.json && prettier --check . && node scripts/check-gui-bundle.mjs"
   },
   "devDependencies": {
     "@opencode/plugin": "^2.6.6",
+    "@opencode/theme": "2.6.6",
+    "@opentui/core": "0.9.18",
+    "@opentui/solid": "0.9.18",
     "@types/bun": "^1.3.0",
     "prettier": "^3.10.0",
+    "solid-js": "1.9.17",
     "typescript": "^5.9.0"
+  },
+  "peerDependencies": {
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
+    "solid-js": ">=1.9.0"
+  },
+  "peerDependenciesMeta": {
+    "@opentui/core": {
+      "optional": true
+    },
+    "@opentui/solid": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    }
   },
   "keywords": [
     "opencode",

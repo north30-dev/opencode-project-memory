@@ -7,6 +7,7 @@ const plugin: PluginLibrary = require("@opencode/plugin")
 const ui: UiLibrary = require("@opencode/ui")
 const { createController: makeController } = require("./controller.ts")
 const { renderMemoryPanel: renderPanelTree } = require("./panel.ts")
+const { parseSearchEvent: parseGuiSearchEvent } = require("./state.ts")
 
 const RPC_ID = "project-memory"
 
@@ -32,6 +33,16 @@ module.exports = plugin.defineWindow((ctx) => {
 
   queryEditor.Changed.Connect(() => changed.Fire())
   queryEditor.Submitted.Connect(() => controller.actions.search())
+
+  // 订阅服务端 `/memory-search` 桥接事件：预设查询/参数或展示错误，并打开对应会话的面板。
+  // OnEvent 默认只接收当前活动 server 的事件，连接随窗口半区停止自动断开。
+  Server.OnEvent("rpc.project-memory.searchRequested").Connect((event) => {
+    const request = parseGuiSearchEvent(event.data)
+    if (!request) return
+    const directory = typeof event.directory === "string" ? event.directory : undefined
+    controller.actions.searchRequested(request, directory)
+    Layout.OpenPanel("main", { sessionId: request.sessionID })
+  })
 
   // 左侧边栏入口：sidebar.section 槽位只提供 server/directory，
   // 因此通过 Layout.OpenPanel 打开当前路由会话的面板；样式仿原生导航行（图标 + 文案）。

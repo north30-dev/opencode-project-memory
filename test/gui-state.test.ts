@@ -41,6 +41,7 @@ interface GuiState {
     query: string
     mode: "keyword" | "semantic" | "hybrid"
     scope: "all" | "memory" | "daily"
+    limit: number
     degraded: boolean
     hits: SearchHit[]
     error: string
@@ -62,14 +63,27 @@ interface StateModule {
       query: string
       mode: "keyword" | "semantic" | "hybrid"
       scope: "all" | "memory" | "daily"
+      limit?: number
     },
   ): GuiState
   applySearchSuccess(state: GuiState, raw: unknown): GuiState
   applySearchFailure(state: GuiState, message: string): GuiState
+  applySearchRejected(state: GuiState, message: string): GuiState
+  parseSearchEvent(raw: unknown):
+    | {
+        sessionID: string
+        query: string
+        mode: "keyword" | "semantic" | "hybrid"
+        scope: "all" | "memory" | "daily"
+        limit: number
+        error: string
+      }
+    | undefined
   cancelSearchLoading(state: GuiState): GuiState
   setTab(state: GuiState, tab: "memory" | "daily" | "search"): GuiState
   setSearchMode(state: GuiState, mode: "keyword" | "semantic" | "hybrid"): GuiState
   setSearchScope(state: GuiState, scope: "all" | "memory" | "daily"): GuiState
+  setSearchLimit(state: GuiState, limit: number): GuiState
   parseRpcError(response: unknown): string
   isRpcOk(response: unknown): boolean
   rpcOutput(response: unknown): unknown
@@ -314,5 +328,59 @@ describe("gui state", () => {
       { text: "a.b", match: true },
       { text: " cd", match: false },
     ])
+  })
+
+  test("解析 searchRequested 事件并保守归一化字段", () => {
+    expect(state.parseSearchEvent(null)).toBeUndefined()
+    expect(state.parseSearchEvent({ query: "deploy" })).toBeUndefined()
+    expect(
+      state.parseSearchEvent({
+        sessionID: "s1",
+        query: " deploy ",
+        mode: "semantic",
+        scope: "daily",
+        limit: 999,
+      }),
+    ).toEqual({
+      sessionID: "s1",
+      query: "deploy",
+      mode: "semantic",
+      scope: "daily",
+      limit: 50,
+      error: "",
+    })
+    expect(
+      state.parseSearchEvent({
+        sessionID: "s1",
+        mode: "weird",
+        scope: "weird",
+        limit: -1,
+      }),
+    ).toEqual({
+      sessionID: "s1",
+      query: "",
+      mode: "keyword",
+      scope: "all",
+      limit: 10,
+      error: "",
+    })
+    expect(state.parseSearchEvent({ sessionID: "s1", error: "用法" })).toEqual({
+      sessionID: "s1",
+      query: "",
+      mode: "keyword",
+      scope: "all",
+      limit: 10,
+      error: "用法",
+    })
+  })
+
+  test("搜索被事件拒绝时切到搜索页、清空旧结果并记录错误", () => {
+    const loaded = readyState()
+    const rejected = state.applySearchRejected(loaded, "scope 无效")
+    expect(rejected.tab).toBe("search")
+    expect(rejected.search.status).toBe("error")
+    expect(rejected.search.error).toBe("scope 无效")
+    expect(rejected.search.hits).toEqual([])
+    expect(state.setSearchLimit(loaded, 3).search.limit).toBe(3)
   })
 })

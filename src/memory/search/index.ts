@@ -1,8 +1,8 @@
 /**
  * 检索入口：加载记忆文件 → 分块 → 交给检索提供者。
  *
- * 工具 `memory_search`、命令 `/memory-search` 与 RPC `search` 共用这里的
- * `searchMemory`，保证三端结果与降级行为一致。
+ * 工具 `memory_search` 与 RPC `search` 共用这里的 `searchMemory`，保证结果与降级行为一致；
+ * `/memory-search` 命令只解析参数并发送事件，由 TUI/Desktop 面板调用 RPC `search`。
  */
 import { readdir } from "node:fs/promises"
 import { basename } from "node:path"

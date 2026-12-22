@@ -36,6 +36,8 @@ jobs:
 
       - run: npx tsc --noEmit
 
+      - run: npx tsc --noEmit -p tsconfig.tui.json
+
       - run: npx tsc --noEmit -p gui/tsconfig.json
 
       - run: npx prettier --check .

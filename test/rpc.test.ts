@@ -19,14 +19,15 @@ interface RpcHarness {
   readonly definition: () => unknown
   readonly handlers: () => Record<string, Handler>
   readonly disposed: () => boolean
-  readonly emit: () => Promise<void>
+  readonly emits: Array<{ name: string; data: unknown }>
+  emit(name: string, data: unknown): Promise<void>
 }
 
 function createHarness(projectDir: string): RpcHarness {
   let definition: unknown
   let handlers: Record<string, Handler> = {}
   let disposed = false
-  let onEmit: ((...args: unknown[]) => Promise<void>) | undefined
+  const emits: Array<{ name: string; data: unknown }> = []
 
   const ctx = {
     options: {},
@@ -66,8 +67,8 @@ function createHarness(projectDir: string): RpcHarness {
         handlers = registered
         return {
           events: {
-            emit: async (...args: unknown[]) => {
-              if (onEmit) await onEmit(...args)
+            emit: async (name: string, data: unknown) => {
+              emits.push({ name, data })
             },
           },
           dispose: async () => {
@@ -83,8 +84,9 @@ function createHarness(projectDir: string): RpcHarness {
     definition: () => definition,
     handlers: () => handlers,
     disposed: () => disposed,
-    async emit() {
-      if (onEmit) await onEmit()
+    emits,
+    async emit(name, data) {
+      emits.push({ name, data })
     },
   }
 }
@@ -125,10 +127,31 @@ describe("registerMemoryRpc", () => {
       }
       expect(definition.id).toBe("project-memory")
       expect(Object.keys(definition.methods).sort()).toEqual(["overview", "readDaily", "search"])
-      expect(Object.keys(definition.events)).toEqual(["updated"])
+      expect(Object.keys(definition.events).sort()).toEqual(["searchRequested", "updated"])
+      expect(JSON.stringify(definition.events)).not.toContain('"pattern"')
       // 宿主 RPC 校验禁用 JSON Schema pattern（会直接 400），日期规则在 handler 内校验。
       expect(JSON.stringify(definition)).not.toContain('"pattern"')
       expect(Object.keys(harness.handlers()).sort()).toEqual(["overview", "readDaily", "search"])
+
+      await registration.events.emit("searchRequested", {
+        sessionID: "s1",
+        query: "deploy",
+        mode: "keyword",
+        scope: "all",
+        limit: 10,
+      })
+      expect(harness.emits).toEqual([
+        {
+          name: "searchRequested",
+          data: {
+            sessionID: "s1",
+            query: "deploy",
+            mode: "keyword",
+            scope: "all",
+            limit: 10,
+          },
+        },
+      ])
 
       await registration.dispose()
       expect(harness.disposed()).toBe(true)

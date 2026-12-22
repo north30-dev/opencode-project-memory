@@ -1,15 +1,16 @@
 /**
  * `/memory-search` 命令：解析查询词与 `--scope/--mode/--limit` 选项，
- * 复用 `searchMemory` 检索并通过 synthetic 消息返回格式化结果。
- * 注意：OpenCode 2.6.6 中 `synthetic` 默认会唤醒 agent；`resume: false` 只入 inbox、不即时显示，
- * 因此需要命令立即返回结果时只能沿用默认行为。
+ * 通过 RPC `searchRequested` 事件把请求桥接给已订阅的 TUI/Desktop 客户端，
+ * 由客户端打开记忆面板并调用 `search` RPC 展示结果。
+ *
+ * 关键约束：命令执行路径不调用 `ctx.session.synthetic` 或 `ctx.session.prompt`，
+ * 因此不会在 OpenCode 2.6.6+ 中触发额外的模型回合；解析失败与发送失败也通过事件
+ * 携带错误文案交给客户端展示，服务端仅记录日志。
  */
 import type { Plugin } from "@opencode/plugin"
 import { errorMessage, log } from "../log.ts"
-import { resolveMemoryPaths } from "../memory/paths.ts"
-import { formatSearchResults } from "../memory/search/format.ts"
-import { searchMemory } from "../memory/search/index.ts"
 import type { SearchMode, SearchScope } from "../memory/search/types.ts"
+import type { MemoryRpcEvents, SearchRequestedEvent } from "../rpc.ts"
 
 const MODES: readonly SearchMode[] = ["keyword", "semantic", "hybrid"]
 const SCOPES: readonly SearchScope[] = ["all", "memory", "daily"]
@@ -71,45 +72,62 @@ export function parseSearchCommand(text: string): ParsedSearchCommand {
   return { ok: true, query, mode, scope, limit }
 }
 
-/** 注册 `/memory-search` 命令；解析失败或检索异常都通过 synthetic 消息反馈。 */
-export async function registerSearchCommand(ctx: Plugin.Context): Promise<void> {
+/**
+ * 注册 `/memory-search` 命令；只解析参数并发送 RPC 事件，不读取记忆文件、不触发模型回合。
+ * RPC 不可用（旧版宿主）时命令仍注册，但发送被跳过并记录警告。
+ */
+export async function registerSearchCommand(
+  ctx: Plugin.Context,
+  events?: MemoryRpcEvents,
+): Promise<void> {
   await ctx.command.transform((editor) => {
     editor.add({
       name: "memory-search",
       description:
-        "按关键词搜索项目记忆（MEMORY.md 与 daily 日志），返回路径、行号与片段；支持 --scope/--mode/--limit",
+        "在记忆面板中按关键词搜索项目记忆（MEMORY.md 与 daily 日志）；支持 --scope/--mode/--limit",
       async execute({ sessionID, prompt }) {
+        // 发送事件失败时记日志，并用仅含 error 的事件再尝试通知客户端展示错误。
+        const emit = async (payload: SearchRequestedEvent): Promise<void> => {
+          if (!events) {
+            log.warn("当前 OpenCode 版本不支持 ctx.rpc，无法发送 searchRequested 事件")
+            return
+          }
+          try {
+            await events.emit("searchRequested", payload)
+          } catch (error) {
+            log.error(`发送 searchRequested 事件失败：${errorMessage(error)}`)
+            if (payload.error === undefined) {
+              try {
+                await events.emit("searchRequested", {
+                  sessionID,
+                  error: `搜索失败：${errorMessage(error)}`,
+                })
+              } catch (fallbackError) {
+                log.error(`发送 searchRequested 错误事件失败：${errorMessage(fallbackError)}`)
+              }
+            }
+          }
+        }
+
         try {
           const parsed = parseSearchCommand(prompt.text)
           if (!parsed.ok) {
-            await ctx.session.synthetic({
-              sessionID,
-              text: parsed.message,
-              description: "memory-search",
-            })
+            await emit({ sessionID, error: parsed.message })
             return
           }
-
-          const paths = await resolveMemoryPaths(ctx, sessionID)
-          const output = await searchMemory(paths, {
+          await emit({
+            sessionID,
             query: parsed.query,
             mode: parsed.mode,
             scope: parsed.scope,
             limit: parsed.limit,
           })
-          log.debug(`memory-search hits=${output.hits.length} degraded=${output.degraded}`)
-          await ctx.session.synthetic({
-            sessionID,
-            text: formatSearchResults(output),
-            description: "memory-search",
-          })
+          log.debug(
+            `memory-search 事件 session=${sessionID} mode=${parsed.mode} scope=${parsed.scope} limit=${parsed.limit}`,
+          )
         } catch (error) {
           log.error(`memory-search 失败：${errorMessage(error)}`)
-          await ctx.session.synthetic({
-            sessionID,
-            text: `搜索失败：${errorMessage(error)}`,
-            description: "memory-search",
-          })
+          await emit({ sessionID, error: `搜索失败：${errorMessage(error)}` })
         }
       },
     })

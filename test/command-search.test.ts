@@ -1,11 +1,7 @@
-import { mkdir, writeFile } from "node:fs/promises"
-import { join } from "node:path"
 import { describe, expect, test } from "bun:test"
 import type { Plugin } from "@opencode/plugin"
 import { parseSearchCommand } from "../src/commands/search.ts"
 import plugin from "../src/index.ts"
-import { memoryPathsForRoot } from "../src/memory/paths.ts"
-import { withTempDir } from "./support/temp.ts"
 
 interface CommandDef {
   name: string
@@ -13,15 +9,17 @@ interface CommandDef {
   execute: (input: { sessionID: string; prompt: { text: string } }) => Promise<void>
 }
 
-interface SyntheticInput {
-  sessionID: string
-  text: string
-  description?: string
+interface EmittedEvent {
+  name: string
+  data: Record<string, unknown>
 }
 
-function createCommandHarness(projectDir: string) {
+function createCommandHarness(projectDir = "/repo") {
   const commands = new Map<string, CommandDef>()
-  const synthetics: SyntheticInput[] = []
+  const events: EmittedEvent[] = []
+  let syntheticCalls = 0
+  let promptCalls = 0
+  let failNextEmit = false
 
   const ctx = {
     options: {},
@@ -30,10 +28,12 @@ function createCommandHarness(projectDir: string) {
       get: async () => ({ location: { directory: projectDir } }),
       hook: async () => {},
       instructions: { entry: { list: async () => [], put: async () => {} } },
-      synthetic: async (input: SyntheticInput) => {
-        synthetics.push(input)
+      synthetic: async () => {
+        syntheticCalls++
       },
-      prompt: async () => {},
+      prompt: async () => {
+        promptCalls++
+      },
     },
     tool: {
       transform: async (fn: (editor: { namespace: () => void; add: () => void }) => void) => {
@@ -47,7 +47,15 @@ function createCommandHarness(projectDir: string) {
     },
     rpc: {
       register: async () => ({
-        events: { emit: async () => {} },
+        events: {
+          emit: async (name: string, data: Record<string, unknown>) => {
+            if (failNextEmit) {
+              failNextEmit = false
+              throw new Error("emit boom")
+            }
+            events.push({ name, data })
+          },
+        },
         dispose: async () => {},
       }),
     },
@@ -62,7 +70,16 @@ function createCommandHarness(projectDir: string) {
     },
   }
 
-  return { ctx: ctx as unknown as Plugin.Context, commands, synthetics }
+  return {
+    ctx: ctx as unknown as Plugin.Context,
+    commands,
+    events,
+    syntheticCalls: () => syntheticCalls,
+    promptCalls: () => promptCalls,
+    failNextEmit() {
+      failNextEmit = true
+    },
+  }
 }
 
 describe("parseSearchCommand", () => {
@@ -100,46 +117,72 @@ describe("parseSearchCommand", () => {
 })
 
 describe("/memory-search 命令", () => {
-  test("注册命令并对 daily 日志执行搜索", async () => {
-    await withTempDir(async (dir) => {
-      const paths = memoryPathsForRoot(dir)
-      await mkdir(paths.dailyDir, { recursive: true })
-      await writeFile(paths.memoryFile, "# 项目记忆\n\n## 架构\n使用 deploy 脚本\n", "utf8")
-      await writeFile(
-        paths.dailyFile("2026-12-15"),
-        "# 2026-12-15\n\n- 10:00 — deploy 成功\n- 11:00 — 其它\n",
-        "utf8",
-      )
+  test("通过 RPC 事件发送解析参数，不调用 synthetic/prompt", async () => {
+    const harness = createCommandHarness()
+    const cleanup = await plugin.setup(harness.ctx)
+    try {
+      const command = harness.commands.get("memory-search")
+      expect(command).toBeDefined()
 
-      const harness = createCommandHarness(dir)
-      const cleanup = await plugin.setup(harness.ctx)
-      try {
-        const command = harness.commands.get("memory-search")
-        expect(command).toBeDefined()
-        await command?.execute({
-          sessionID: "s1",
-          prompt: { text: "deploy --scope=daily --limit=1" },
-        })
+      await command?.execute({
+        sessionID: "s1",
+        prompt: { text: "deploy --scope=daily --limit=1" },
+      })
+      expect(harness.events).toEqual([
+        {
+          name: "searchRequested",
+          data: {
+            sessionID: "s1",
+            query: "deploy",
+            mode: "keyword",
+            scope: "daily",
+            limit: 1,
+          },
+        },
+      ])
 
-        expect(harness.synthetics).toHaveLength(1)
-        expect(harness.synthetics[0]?.description).toBe("memory-search")
-        expect(harness.synthetics[0]?.text).toContain("找到 1 条结果")
-        expect(harness.synthetics[0]?.text).toContain(
-          join(dir, ".opencode", "memory", "daily", "2026-12-15.md"),
-        )
+      await command?.execute({
+        sessionID: "s1",
+        prompt: { text: "deploy --mode=semantic" },
+      })
+      expect(harness.events[1]).toEqual({
+        name: "searchRequested",
+        data: { sessionID: "s1", query: "deploy", mode: "semantic", scope: "all", limit: 10 },
+      })
 
-        await command?.execute({
-          sessionID: "s1",
-          prompt: { text: "deploy --mode=semantic" },
-        })
-        expect(harness.synthetics[1]?.text).toContain("已降级为关键词检索")
-        expect(harness.synthetics[1]?.text).toContain("找到 2 条结果")
+      await command?.execute({ sessionID: "s1", prompt: { text: "  " } })
+      expect(harness.events[2]?.name).toBe("searchRequested")
+      expect(harness.events[2]?.data.sessionID).toBe("s1")
+      expect(String(harness.events[2]?.data.error)).toContain("用法：/memory-search")
 
-        await command?.execute({ sessionID: "s1", prompt: { text: "  " } })
-        expect(harness.synthetics[2]?.text).toContain("用法：/memory-search")
-      } finally {
-        cleanup()
-      }
-    })
+      await command?.execute({ sessionID: "s1", prompt: { text: "deploy --scope=bad" } })
+      expect(String(harness.events[3]?.data.error)).toContain("scope 无效")
+
+      expect(harness.syntheticCalls()).toBe(0)
+      expect(harness.promptCalls()).toBe(0)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test("首次发送失败时再发错误事件通知客户端展示错误", async () => {
+    const harness = createCommandHarness()
+    const cleanup = await plugin.setup(harness.ctx)
+    try {
+      const command = harness.commands.get("memory-search")
+      harness.failNextEmit()
+      await command?.execute({ sessionID: "s1", prompt: { text: "deploy" } })
+
+      expect(harness.events).toHaveLength(1)
+      expect(harness.events[0]?.name).toBe("searchRequested")
+      expect(harness.events[0]?.data).toEqual({
+        sessionID: "s1",
+        error: "搜索失败：emit boom",
+      })
+      expect(harness.syntheticCalls()).toBe(0)
+      expect(harness.promptCalls()).toBe(0)
+    } finally {
+      cleanup()
+    }
   })
 })
