@@ -716,7 +716,7 @@ module.exports = plugin.defineWindow((ctx) => {
    - 可选 --scope=all|memory|daily（默认 all）、--mode=keyword|semantic|hybrid（默认 keyword）、--limit=N（默认 10，上限 50）
    - 空查询返回用法；非法 scope/mode/limit 返回明确提示
 2. 解析项目根 → searchMemory(paths, { query, mode, scope, limit })
-3. formatSearchResults(output) → ctx.session.synthetic({ description: "memory-search" })
+3. formatSearchResults(output) → ctx.session.synthetic({ description: "memory-search" })（OpenCode 2.6.6 中默认 `resume: true` 会触发一次模型回合；`resume: false` 只入 inbox、不即时显示，命令即时输出不能用它）
 4. 异常记日志并返回“搜索失败：...”，不抛到会话外
 ```
 
@@ -1102,8 +1102,8 @@ jobs:
 | M4 | README、CHANGELOG、0.1.0 发布、GitHub Release | 全新目录安装实测通过 |
 | M5 | 升级 `@opencode/plugin` 2.6.6；`rpc.ts` 契约 + `overview`/`readDaily` + 搜索抽象 + 分块 + `KeywordProvider` | RPC 集成测试通过；`tsc` 与现有测试全绿（AC-15/16） |
 | M6 | `gui/plugin.toml` + `gui/init.ts` 只读面板（长期记忆/日志/搜索）+ 入口命令 + locale + GUI 类型检查与 bundle 检查 | Windows Desktop 连 WSL 服务端可打开面板并搜索（AC-13/14/17/18） |
-| M7 | README/CHANGELOG 更新、0.2.0 发布、Windows Desktop 实测断网可用 | AC-19 通过；`git tag`/发布流程完成 |
-| M8（后续） | 向量检索：`EmbeddingProvider`/`IndexStore`/`VectorProvider`/`HybridProvider`、索引构建、GUI 搜索模式开关 | 需先修订 NFR-1/2/3 并选定嵌入方案 |
+| M7 | README/CHANGELOG 更新、Windows Desktop 实测 AC-13~19（断网可用） | AC-19 通过；发布暂缓，与 M8 完成后统一进行 |
+| M8 | 向量检索：`EmbeddingProvider`/`IndexStore`/`VectorProvider`/`HybridProvider`、索引构建、GUI 搜索模式开关；完成后统一打 tag / 发布 0.2.0 | 需先修订 NFR-1/2/3 并选定嵌入方案；`git tag`/发布流程在向量完成后执行 |
 
 ---
 

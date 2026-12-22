@@ -4,6 +4,27 @@
 
 ## [Unreleased]
 
+### Added
+
+- 服务端 RPC 接口（导出 `./rpc`，RPC id `project-memory`）：`overview`（长期记忆与 daily 列表）、`readDaily`（按 `YYYY-MM-DD` 读取日志）、`search`（关键词检索并返回路径、行号与片段）；所有调用携带 `{ directory }` 作用域。
+- 检索层 `src/memory/search/`：`SearchProvider` / `EmbeddingProvider` 接口预留，分块规则（`MEMORY.md` 按 `##`、daily 按 `- HH:MM — ` 条目）与 `KeywordProvider`；`semantic`/`hybrid` 请求降级为关键词检索并返回 `degraded: true`。
+- `memory_search` 工具：按关键词检索长期记忆与 daily 日志，支持 `scope`、`mode`、`limit`（默认 10，上限 50）。
+- `/memory-search <关键词>` 命令：支持 `--scope=all|memory|daily`、`--mode=keyword|semantic|hybrid`、`--limit=N`。
+- 实验性 Desktop GUI（导出 `./gui-experimental`，需 OpenCode Desktop 2.6.x、GUI contract 1.22）：侧边栏「记忆」入口与 `project-memory.open` 命令，只读展示 `MEMORY.md`、daily 日志列表与内容，并支持关键词搜索与匹配高亮；仅申请 `server-rpc` 能力，所有数据经服务端 RPC 获取，无前端打包步骤，文案支持中英文。不支持该契约的宿主会跳过 GUI，不影响其余功能。
+- GUI bundle 检查脚本 `scripts/check-gui-bundle.mjs` 并接入 `npm run check` 与 CI。
+- 英文 README 与中文 README（`README.zh-CN.md`）。
+
+### Changed
+
+- `@opencode/plugin` devDependency 升级到 `^2.6.6`（仅作类型依赖，运行时仍为零依赖）。
+- 源码统一使用中文注释约定。
+
+### Fixed
+
+- 兼容缺少时间戳的旧格式 daily 条目。
+- 加固 GUI 加载失败提示与重试、搜索请求竞态、RPC 作用域校验与 `readDaily` 日期校验。
+- 修正 GUI 加载 RPC 结果时的 envelope 解包、侧边栏入口样式与标题栏多余按钮。
+
 ## [0.1.0] - 2026-12-15
 
 ### Added

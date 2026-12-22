@@ -1,6 +1,8 @@
 /**
  * `/memory-search` 命令：解析查询词与 `--scope/--mode/--limit` 选项，
  * 复用 `searchMemory` 检索并通过 synthetic 消息返回格式化结果。
+ * 注意：OpenCode 2.6.6 中 `synthetic` 默认会唤醒 agent；`resume: false` 只入 inbox、不即时显示，
+ * 因此需要命令立即返回结果时只能沿用默认行为。
  */
 import type { Plugin } from "@opencode/plugin"
 import { errorMessage, log } from "../log.ts"

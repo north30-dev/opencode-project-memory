@@ -76,7 +76,7 @@ async function ensureGitignore(paths: MemoryPaths, options: MemoryOptions): Prom
   return "提示：建议把 `.opencode/memory/` 加入 .gitignore，避免记忆被提交"
 }
 
-/** 注册 `/memory-init` 命令；结果通过 synthetic 消息返回，不触发模型。 */
+/** 注册 `/memory-init` 命令；结果通过 synthetic 消息即时返回（2.6.6 默认会触发一次模型回合）。 */
 export async function registerInitCommand(
   ctx: Plugin.Context,
   options: MemoryOptions,

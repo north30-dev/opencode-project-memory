@@ -92,7 +92,7 @@ ${daily}
 5. 完成后用一两句话总结改了什么`
 }
 
-/** 注册 `/memory-consolidate` 命令；无日志时用 synthetic 消息直接反馈。 */
+/** 注册 `/memory-consolidate` 命令；无日志/失败用 synthetic 消息直接反馈，真正整理才 prompt 模型。 */
 export async function registerConsolidateCommand(ctx: Plugin.Context): Promise<void> {
   await ctx.command.transform((editor) => {
     editor.add({

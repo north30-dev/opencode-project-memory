@@ -12,14 +12,15 @@
 
 **当前状态：0.1.0 功能与发布准备已完成，CI 已通过，零运行时依赖，尚未打 tag / 发布。** `src/`、`test/`、`.github/workflows/ci.yml`、`SECURITY.md`、`publish.yml` 均已就绪；开发环境运行时与桌面端均为 OpenCode 2.6.6。发布名不能用无 scope 的 `opencode-project-memory`（已被一个 V1 包占用，且该包在 OpenCode 2.x 下不可用）。
 
-**0.2.0 开发在 `feature/0.2.0-gui-search` 分支进行（整个 GUI 阶段都在该分支，完成后统一合入并发布）。** M5 已完成：`@opencode/plugin` 已升到 2.6.6，新增 `src/rpc.ts`（`overview`/`readDaily`/`search`，RPC id `project-memory`，已导出 `./rpc`）与 `src/memory/search/`（分块、`KeywordProvider`、降级）。M6 已完成：`gui/` 只读面板（`plugin.toml`/`init.ts`/`controller.ts`/`panel.ts`/`state.ts`/`types.d.ts`/locales，侧边栏槽位「记忆」+ 命令；全部数据走 `Server.RpcAsync` 并携带 `{ directory }` 作用域），`gui/tsconfig.json` 类型检查通过，`scripts/check-gui-bundle.mjs` 与 CI 检查已接入；`test/gui-controller.test.ts` 覆盖加载/失败重试/搜索竞态。下一步 M7：更新 README/CHANGELOG、版本与发布流程、Windows Desktop 连 WSL 实测 AC-13~19。
+**0.2.0 开发在 `feature/0.2.0-gui-search` 分支进行；发版策略（用户明确要求）：等向量检索也完成后再统一打 tag / 发布 0.2.0，当前不打 tag、不发布。** M5 已完成：`@opencode/plugin` 已升到 2.6.6，新增 `src/rpc.ts`（`overview`/`readDaily`/`search`，RPC id `project-memory`，已导出 `./rpc`）与 `src/memory/search/`（分块、`KeywordProvider`、降级）。M6 已完成：`gui/` 只读面板（`plugin.toml`/`init.ts`/`controller.ts`/`panel.ts`/`state.ts`/`types.d.ts`/locales，侧边栏槽位「记忆」+ 命令；全部数据走 `Server.RpcAsync` 并携带 `{ directory }` 作用域），`gui/tsconfig.json` 类型检查通过，`scripts/check-gui-bundle.mjs` 与 CI 检查已接入；`test/gui-controller.test.ts` 覆盖加载/失败重试/搜索竞态。M7 中 README 与 CHANGELOG（`[Unreleased]`）已更新；剩余：Windows Desktop 连 WSL 实测 AC-13~19，以及暂缓的 0.2.0 发布流程。
 
 ## 开发计划
 
-当前进入 0.1.0 发布收尾；0.2.0（Desktop GUI + 关键词检索）需求与设计已写入 `docs/requirements.md` v1.2 / `docs/design.md` v1.2。后续开发顺序：
+0.1.0 已具备发布条件但尚未发布；0.2.0（Desktop GUI + 关键词检索）需求与设计已写入 `docs/requirements.md` v1.2 / `docs/design.md` v1.2。后续开发顺序：
 
-1. **Desktop GUI 部分**：新增 `gui/plugin.toml` + `gui/init.ts`，在 `package.json` 增加 `./gui-experimental` 导出（指向 `plugin.toml`）与 `./rpc` 导出，注册面板/命令/入口。
-2. **GUI 与检索并行在 0.2.0 落地**：先服务端 `rpc.ts` + 搜索抽象/分块/关键词实现，再只读 GUI 面板（长期记忆/日志/搜索）；写入类操作与向量检索留到后续版本。
+1. **Desktop GUI 部分（已完成）**：`gui/plugin.toml` + `gui/init.ts`，`package.json` 的 `./gui-experimental` 与 `./rpc` 导出，面板/命令/入口均已就绪。
+2. **GUI 与检索并行在 0.2.0 落地（已完成 M5/M6）**：服务端 `rpc.ts` + 搜索抽象/分块/关键词实现，只读 GUI 面板（长期记忆/日志/搜索）。
+3. **向量检索（M8）**：待决策并修订 NFR-1/2/3 后实现；完成后统一进行 Windows Desktop 实测与 0.2.0 发布，写入类操作仍留到后续版本。
 
 已确认的约束（详见 docs/design.md §1.4、§4.6–4.8）：
 
@@ -30,6 +31,7 @@
 - 远程 bundle 上限：512 文件、单文件 2 MiB、合计 16 MiB，仅限宿主白名单扩展名；
 - GUI 目标 contract 1.22，`@opencode/plugin` devDependency 已升到 `^2.6.6`（`gui-experimental` 类型已就绪）；本地目录插件调试 GUI 需在 `node_modules/@north30-dev/opencode-project-memory` 建指向仓库根的符号链接并重启开发服务（否则服务端解析 `./gui-experimental` 会报 Cannot find package）；改 `gui/` 后在 Desktop 插件页点 Reload（会重新确认信任）；
 - 0.2.0 仍保持零运行时依赖、无网络；向量检索的嵌入方案、索引细节和 NFR-1/2/3 变更留到向量阶段开工前再决策并同步文档。
+- **发版策略**：等向量检索完成后再统一发版，不提前为 GUI + 关键词检索单独打 tag / 发布；CHANGELOG 改动先记在 `[Unreleased]`。
 
 ## 事实来源
 
@@ -63,7 +65,7 @@ npx prettier --check .     # 格式检查；docs/ 在 .prettierignore 中
 - `ctx.tool.transform` 的回调必须同步；工具用 JSON Schema 描述入参，`execute` 可 async，返回 `{ content }`。
 - `ctx.tool.transform` 中 `editor.namespace()` + `options.namespace` 生成 `memory_append` 与 `memory_search`。
 - `ctx.command.transform(editor => editor.add({ name, description, execute }))`，命令名不带 `/`；现有 `/memory-init`、`/memory-consolidate`、`/memory-search`。
-- 命令结果用 `ctx.session.synthetic(...)`（不触发模型）；需要模型动手时用 `ctx.session.prompt(...)`。
+- 命令结果用 `ctx.session.synthetic(...)`（OpenCode 2.6.6 默认 `resume: true` 会唤醒 agent，这是命令即时显示结果的代价；`resume: false` 只入 inbox、不即时显示）；需要模型动手时用 `ctx.session.prompt(...)`。无需模型的手动搜索走 GUI 面板。
 - `ctx.event.subscribe({ types, signal })` 返回 `AsyncIterable`，需后台消费并在 cleanup 中 abort。
 - `ctx` 没有 `log`；统一走 `src/log.ts`，`OPENCODE_PROJECT_MEMORY_DEBUG=1` 打开 debug。
 - `Plugin.define(p)` 只是 `return p`；入口用 `import type` + `satisfies Plugin.Plugin`，不要把 `@opencode/plugin` 改成值导入（会把它和 221 个传递依赖变成用户的安装成本）。
