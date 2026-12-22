@@ -727,8 +727,8 @@ export default Plugin.define({
 - 面板根容器与结果 `scrollbox` 需约束高度（根 `flexGrow/flexShrink` + `minHeight=0` + `overflow="hidden"`，固定行 `flexShrink=0`，`scrollbox` 设 `flexGrow/flexShrink/minHeight=0`）：否则多条结果会把头部/输入框/hint 挤压或溢出，宿主滚动定位导致不同时刻看到的面板片段不一致；
 - 输入框引用用 Solid 信号持有（条件渲染重新挂载时 effect 可再次聚焦），进入编辑态或点击查询区时显式调用 `props.panel.focus()`；`keymap.layer` 以 `enabled: () => props.panel.focused` 仅在面板聚焦时启用，避免抢占其他输入区域按键；
 - 面板调用 `context.client.rpc(MemoryRpc).search(input, options)，返回值为已解包的 handler output（错误以 `{ type, message }` 抛出，由控制器转为错误文案）；`options.location` 传 `{ directory }`（按 `@opencode/client` 2.6.6 的 `RpcCallOptions`）；不使用 `Server.RpcAsync` 的 `{ output }` envelope；
-- 页面显示标题、内置 `<input>` 搜索框、可选的 `mode`/`scope` 选项、loading/空结果/错误、`degraded` 降级提示、命中卡片（`path:lines`、heading/date、snippet）；使用 `context.theme` 语义 token（`text.*`、`background.raised.base`、`border.base`、`hue.accent`、`feedback.*`）；
-- 空参数 `/memory-search` 事件进入 `editing` 态并自动聚焦搜索框；面板用 `context.keymap.layer`（`mode: "global"`、高优先级）提供 Tab 切换字段、←/→ 循环选项、Enter 提交搜索，结果区提供上/下（`up`/`down`、`k`/`j`）、`pageup`/`pagedown` 滚动、`r` 重试、`/` 回到编辑、`f` 全屏、`esc`/`q` 关闭；选项行也可鼠标点击；`scrollbox` 的 `ref` + `scrollChildIntoView` 跟随选中项，顶部提供可点击的全屏/关闭文本；快捷键层随面板关闭自动移除；
+- 页面显示标题、内置 `<input>` 搜索框、可选的 `mode`/`scope` 选项、loading/空结果/错误、`degraded` 降级提示、命中卡片（`path:lines`、heading/date、snippet，snippet 用 `highlightTuiSegments` 按查询词以 accent + bold 高亮）；使用 `context.theme` 语义 token（`text.*`、`background.raised.base`、`border.base`、`hue.accent`、`feedback.*`）；
+- 空参数 `/memory-search` 事件进入 `editing` 态并自动聚焦搜索框；面板用 `context.keymap.layer`（`mode: "global"`、高优先级）提供 Tab 切换字段、←/→ 循环选项、Enter 提交搜索，结果区提供上/下（`up`/`down`、`k`/`j`）、`pageup`/`pagedown` 滚动、`r` 重试、`/` 回到编辑、`f` 全屏、`esc`/`q` 关闭；在 `mode`/`scope` 字段左右切换选项会触发重搜，但状态切换只把查询框焦点交给结果区，保留选项字段焦点，选项上按 Enter 才切到结果区；选项行也可鼠标点击；`scrollbox` 的 `ref` + `scrollChildIntoView` 跟随选中项，顶部提供可点击的全屏/关闭文本；快捷键层随面板关闭自动移除；
 - 不注册 TUI 本地 `/memory-search` 斜杠命令，搜索只由服务端命令事件触发；不读写文件、无网络调用。
 
 ---
@@ -1178,7 +1178,7 @@ jobs:
 | `keywordSearch` | 标题加权、多词、大小写、日期倒序同分、snippet、limit |
 | `formatSearchResults` | 无结果、降级说明、路径/行号/标题/日期、多行缩进片段、空片段 |
 | `parseSearchCommand` / `/memory-search` | 默认参数、flags、拒绝 `--limit`、空查询（含仅选项）返回交互模式、非法参数；命令只发 `searchRequested` 事件（成功/错误/发送失败 fallback），明确断言不调用 `synthetic`/`prompt` |
-| `tui/state` 纯函数/控制器 | 事件解析归一化、成功/降级/异常、旧响应丢弃、事件错误不发 RPC、空查询编辑态与选项预设、编辑态切换选项不搜索/结果态重跑、retry、选中移动越界、dispose 丢弃在途响应、行号/标题格式化 |
+| `tui/state` 纯函数/控制器 | 事件解析归一化、成功/降级/异常、旧响应丢弃、事件错误不发 RPC、空查询编辑态与选项预设、编辑态切换选项不搜索/结果态重跑、retry、选中移动越界、dispose 丢弃在途响应、行号/标题格式化、关键词高亮切分 |
 | `searchMemory` | keyword 正常；semantic/hybrid 在 0.2.0 降级并置 `degraded` |
 | `gui/state` 纯函数 | overview/search 响应 → 视图状态、错误态、空态 |
 

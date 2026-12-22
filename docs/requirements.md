@@ -234,8 +234,8 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-11.1 | 通过 `package.json` 的 `./tui` 导出 TUI 插件入口，使用 `@opencode/plugin/tui` 的 `Plugin.define({ id, setup })` 风格；仅作为 devDependency 使用类型，OpenTUI/Solid 由宿主提供（`peerDependencies` 均为可选） | P0 |
 | FR-11.2 | `setup` 自动订阅 RPC `searchRequested` 事件，返回 cleanup 取消订阅；只处理当前 TUI location 且当前会话匹配的事件，避免跨会话串数据 | P0 |
 | FR-11.3 | 通过 `context.ui.slot({ append: "session.panel" })` 注册带插件前缀的面板名（`project-memory.search`），收到事件后用 `context.ui.panel.open(name, { presentation: "panel" })` 打开当前会话侧面板 | P0 |
-| FR-11.4 | 面板只读展示内置搜索输入框、可选的 `mode`/`scope`、loading/空结果/错误/`degraded` 降级提示与命中列表（路径:行号、heading/date、片段）；空参数 `/memory-search` 进入交互式搜索框模式并预设选项，不显示用法错误；数据经 `context.client.rpc(MemoryRpc).search(...)` 获取，不直接读写文件 | P0 |
-| FR-11.5 | 面板请求必须做序号竞态处理（旧响应不得覆盖新查询），并支持键盘编辑/切换字段（Tab、←/→ 选择选项、Enter 搜索）、上下移动/滚动/全屏/关闭；搜索框/选项/结果区布局在结果较多或小终端下保持可见且不串焦，使用 `context.theme` 语义 token 适配主题 | P0 |
+| FR-11.4 | 面板只读展示内置搜索输入框、可选的 `mode`/`scope`、loading/空结果/错误/`degraded` 降级提示与命中列表（路径:行号、heading/date、片段，片段按查询词高亮）；空参数 `/memory-search` 进入交互式搜索框模式并预设选项，不显示用法错误；数据经 `context.client.rpc(MemoryRpc).search(...)` 获取，不直接读写文件 | P0 |
+| FR-11.5 | 面板请求必须做序号竞态处理（旧响应不得覆盖新查询），并支持键盘编辑/切换字段（Tab、←/→ 选择选项、Enter 搜索）、上下移动/滚动/全屏/关闭；在模式/范围字段切换选项触发重搜后保持该字段焦点；搜索框/选项/结果区布局在结果较多或小终端下保持可见且不串焦，使用 `context.theme` 语义 token 适配主题 | P0 |
 | FR-11.6 | 0.2.0 TUI 面板只读，不提供写入、不注册本地 `/memory-search` 斜杠命令（搜索由服务端命令事件触发） | P1 |
 
 

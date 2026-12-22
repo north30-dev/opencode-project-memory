@@ -207,6 +207,53 @@ export function moveTuiSelection(state: TuiSearchState, delta: number): TuiSearc
   return { ...state, selected: next }
 }
 
+/** 片段高亮的一段：`match=true` 表示命中查询词。 */
+export interface TuiHighlightSegment {
+  readonly text: string
+  readonly match: boolean
+}
+
+/** 转义正则元字符，用于把用户查询词安全拼进高亮正则。 */
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+/**
+ * 把命中片段按查询词切成高亮片段（大小写不敏感，长词优先，按空白分词）。
+ * 与 GUI 的 `highlightSegments` 保持相同的匹配行为。
+ */
+export function highlightTuiSegments(text: string, query: string): TuiHighlightSegment[] {
+  const terms = [
+    ...new Set(
+      query
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((term) => term !== ""),
+    ),
+  ]
+  if (text === "" || terms.length === 0) return [{ text, match: false }]
+
+  const pattern = new RegExp(
+    terms
+      .sort((a, b) => b.length - a.length)
+      .map(escapeRegExp)
+      .join("|"),
+    "gi",
+  )
+  const segments: TuiHighlightSegment[] = []
+  let last = 0
+  for (const match of text.matchAll(pattern)) {
+    const index = match.index
+    if (index === undefined || match[0] === "") continue
+    if (index > last) segments.push({ text: text.slice(last, index), match: false })
+    segments.push({ text: match[0], match: true })
+    last = index + match[0].length
+  }
+  if (last < text.length) segments.push({ text: text.slice(last), match: false })
+  if (segments.length === 0) segments.push({ text, match: false })
+  return segments
+}
+
 /** 将行号范围格式化为 `Lx` 或 `Lx–Ly`；无行号时返回空串。 */
 export function formatTuiLines(lines: readonly number[] | undefined): string {
   if (!Array.isArray(lines) || lines.length === 0) return ""

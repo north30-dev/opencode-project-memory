@@ -16,6 +16,7 @@ import {
   createTuiSearchController,
   formatTuiHitTitle,
   formatTuiLines,
+  highlightTuiSegments,
   initialTuiSearchState,
   parseTuiSearchEvent,
   TUI_SEARCH_MODES,
@@ -82,7 +83,9 @@ export default Plugin.define({
             if (!props.panel.focused) props.panel.focus()
             setFocusArea("query")
           } else if (current === "loading" || current === "ready" || current === "error") {
-            setFocusArea("panel")
+            // 仅从查询框提交/外部事件进入搜索时把焦点交给结果区；
+            // 在模式/范围字段上左右切换选项会触发重搜，必须保留该字段的焦点。
+            setFocusArea((previous) => (previous === "query" ? "panel" : previous))
           }
         }),
       )
@@ -181,7 +184,10 @@ export default Plugin.define({
               id: "project.memory.search.submit",
               title: "执行搜索",
               bind: "enter",
-              run: () => controller.submit(),
+              run: () => {
+                setFocusArea("panel")
+                controller.submit()
+              },
             },
           )
         } else if (focus === "panel") {
@@ -415,7 +421,21 @@ export default Plugin.define({
                           <text fg={theme.text.faint}>{title}</text>
                         </Show>
                         <text fg={theme.text.base} wrapMode="word">
-                          {hit.snippet}
+                          <For each={highlightTuiSegments(hit.snippet, state().query)}>
+                            {(segment) =>
+                              segment.match ? (
+                                <span
+                                  style={
+                                    { fg: accent, bold: true } as unknown as Record<string, never>
+                                  }
+                                >
+                                  {segment.text}
+                                </span>
+                              ) : (
+                                <span>{segment.text}</span>
+                              )
+                            }
+                          </For>
                         </text>
                       </box>
                     )

@@ -4,6 +4,7 @@ import {
   createTuiSearchController,
   formatTuiHitTitle,
   formatTuiLines,
+  highlightTuiSegments,
   initialTuiSearchState,
   moveTuiSelection,
   parseTuiSearchEvent,
@@ -268,6 +269,29 @@ describe("tui search state", () => {
     expect(moveTuiSelection(moveTuiSelection(base, 1), 1).selected).toBe(1)
     const idle = initialTuiSearchState()
     expect(moveTuiSelection(idle, 1)).toBe(idle)
+  })
+
+  test("关键词高亮切分与 GUI 一致：大小写不敏感、长词优先、支持多词", () => {
+    expect(highlightTuiSegments("deploy 脚本与 Deploy 流程", "deploy")).toEqual([
+      { text: "deploy", match: true },
+      { text: " 脚本与 ", match: false },
+      { text: "Deploy", match: true },
+      { text: " 流程", match: false },
+    ])
+    expect(highlightTuiSegments("alpha beta alpha", "alpha beta")).toEqual([
+      { text: "alpha", match: true },
+      { text: " ", match: false },
+      { text: "beta", match: true },
+      { text: " ", match: false },
+      { text: "alpha", match: true },
+    ])
+    expect(highlightTuiSegments("a.b cd", "a.b")).toEqual([
+      { text: "a.b", match: true },
+      { text: " cd", match: false },
+    ])
+    expect(highlightTuiSegments("plain", "")).toEqual([{ text: "plain", match: false }])
+    expect(highlightTuiSegments("", "deploy")).toEqual([{ text: "", match: false }])
+    expect(highlightTuiSegments("nomatch", "deploy")).toEqual([{ text: "nomatch", match: false }])
   })
 
   test("格式化行号范围与命中标题", () => {
