@@ -101,13 +101,13 @@
 
 ### 工具与命令
 
-| 名称                         | 说明                                                                                                                                                                                                                                                                            |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `memory_append`              | 向当天日志追加 `- HH:MM — ...` 条目（可选 `date`，格式 `YYYY-MM-DD`，不能是未来日期）。传入 `target="memory"` 会被明确拒绝，并提示改用 Edit。                                                                                                                                   |
-| `memory_search`              | 按关键词搜索 `MEMORY.md` 与每日日志；支持 `mode`（`keyword`/`semantic`/`hybrid`）、`scope`（`all`/`memory`/`daily`）、`limit`（默认 10、上限 50）。返回路径、行号范围、标题/日期与片段；`semantic`/`hybrid` 会降级为关键词检索并给出说明。                                      |
-| `/memory-init`               | 幂等创建 `MEMORY.md`、当天日志，并检查 `.gitignore`。                                                                                                                                                                                                                           |
-| `/memory-consolidate [days]` | 读取最近 N 天日志（默认 7，上限 90），让当前模型用 Edit 合并去重后改写 `MEMORY.md`。                                                                                                                                                                                            |
-| `/memory-search <query>`     | 支持 `--scope=all\|memory\|daily`、`--mode=keyword\|semantic\|hybrid`、`--limit=N`。服务端只解析参数并发送 RPC `searchRequested` 事件；TUI 或 Desktop 面板自动打开、预填查询与参数并调用 `search` RPC，不调用 `synthetic`、不触发模型回合。空查询或非法参数会在面板中显示错误。 |
+| 名称                         | 说明                                                                                                                                                                                                                                                                                                            |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `memory_append`              | 向当天日志追加 `- HH:MM — ...` 条目（可选 `date`，格式 `YYYY-MM-DD`，不能是未来日期）。传入 `target="memory"` 会被明确拒绝，并提示改用 Edit。                                                                                                                                                                   |
+| `memory_search`              | 按关键词搜索 `MEMORY.md` 与每日日志；支持 `mode`（`keyword`/`semantic`/`hybrid`）、`scope`（`all`/`memory`/`daily`）、`limit`（默认 10、上限 50）。返回路径、行号范围、标题/日期与片段；`semantic`/`hybrid` 会降级为关键词检索并给出说明。                                                                      |
+| `/memory-init`               | 幂等创建 `MEMORY.md`、当天日志，并检查 `.gitignore`。                                                                                                                                                                                                                                                           |
+| `/memory-consolidate [days]` | 读取最近 N 天日志（默认 7，上限 90），让当前模型用 Edit 合并去重后改写 `MEMORY.md`。                                                                                                                                                                                                                            |
+| `/memory-search [query]`     | 支持 `--scope=all\|memory\|daily`、`--mode=keyword\|semantic\|hybrid`、`--limit=N`。服务端只解析参数并发送 RPC `searchRequested` 事件；TUI 或 Desktop 面板自动打开、预填查询与参数并调用 `search` RPC，不调用 `synthetic`、不触发模型回合。不带关键词时打开交互式搜索框并预设选项；非法参数会在面板中显示错误。 |
 
 不额外提供读取/列目录工具：`MEMORY.md` 用内置 Read / Grep / Edit，日志用 Read。整理由当前模型完成，结果不保证确定，建议先 review diff。
 
@@ -115,7 +115,7 @@
 
 OpenCode Desktop 2.6.x 可以加载插件提供的只读 **项目记忆** 面板：
 
-- 通过左侧边栏的 **记忆** 入口、**打开项目记忆** 命令（`project-memory.open`），或在会话中执行 `/memory-search` 打开（插件订阅 `rpc.project-memory.searchRequested`，自动打开该会话的面板并预填查询、模式、范围与上限）。
+- 通过左侧边栏的 **记忆** 入口、**打开项目记忆** 命令（`project-memory.open`），或在会话中执行 `/memory-search` 打开（插件订阅 `rpc.project-memory.searchRequested`，自动打开该会话的面板并预填查询、模式、范围与上限；不带关键词执行时切到搜索页、清空输入框并预设选项等待输入）。
 - **长期记忆** 标签展示 `MEMORY.md` 全文与字符数。
 - **每日日志** 标签列出每日文件及条目数，并渲染选中的日期。
 - **搜索** 标签通过服务端按关键词检索长期记忆与每日日志，展示路径、行号范围与片段。`keyword` 模式可用；请求 `semantic` 或 `hybrid` 时目前会降级为关键词结果并显示提示（`degraded: true`）。
@@ -127,7 +127,7 @@ OpenCode Desktop 2.6.x 可以加载插件提供的只读 **项目记忆** 面板
 
 ### TUI 面板（0.2.0）
 
-本包同时导出 `./tui`。TUI 插件自动订阅同一个 `searchRequested` RPC 事件：当事件属于当前 TUI location 且属于当前会话时，打开 `session.panel` 只读侧面板（面板名 `project-memory.search`），并通过服务端 `search` RPC 获取结果。面板展示查询词与 `mode`/`scope`/`limit`、loading、空结果、错误与降级提示，以及命中的路径、行号范围、标题/日期与片段。键盘可用方向键或 `k`/`j` 移动、`PgUp`/`PgDn` 滚动、`r` 重试、`f` 切换全屏、`Esc`/`q` 关闭。面板只读，不直接访问文件或网络。TUI 面板需要支持 TUI 插件的 OpenCode 2.6.x 宿主，发布前应在目标宿主中实测真实 TUI 交互。
+本包同时导出 `./tui`。TUI 插件自动订阅同一个 `searchRequested` RPC 事件：当事件属于当前 TUI location 且属于当前会话时，打开 `session.panel` 只读侧面板（面板名 `project-memory.search`），并通过服务端 `search` RPC 获取结果。面板内置搜索输入框，并可选择 `mode`/`scope`/`limit`。无参数执行 `/memory-search` 会进入编辑模式（不再显示用法错误），输入关键词后按 Enter 搜索。键盘可用 `Tab` 切换字段、`←`/`→` 选择模式/范围/上限、`Enter` 搜索、方向键或 `k`/`j` 移动、`PgUp`/`PgDn` 滚动、`r` 重试、`/` 回到编辑、`f` 切换全屏、`Esc`/`q` 关闭。面板只读，不直接访问文件或网络。TUI 面板需要支持 TUI 插件的 OpenCode 2.6.x 宿主，发布前应在目标宿主中实测真实 TUI 交互。
 
 ## 配置
 

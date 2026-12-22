@@ -2,23 +2,40 @@
  * TUI 插件入口（package.json 的 `./tui` 导出）。
  *
  * 负责自动订阅 `project-memory` RPC 的 `searchRequested` 事件，在事件属于当前会话时
- * 打开 `session.panel` 侧面板并调用服务端 `search` RPC 渲染结果。面板只读，
- * 不直接访问文件系统；所有数据都经宿主生成的 OpenCode client 回到服务端。
+ * 打开 `session.panel` 侧面板。面板内置搜索框与模式/范围/上限选择；空参数命令进入
+ * 交互式编辑态，带查询词则直接展示结果。面板只读，不直接访问文件系统，
+ * 所有数据都经宿主生成的 OpenCode client 回到服务端。
  */
-import { createEffect, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context, PanelInput } from "@opencode/plugin/tui/context"
-import type { ScrollBoxRenderable } from "@opentui/core"
+import type { InputRenderable, ScrollBoxRenderable } from "@opentui/core"
 import { MemoryRpc } from "./rpc.ts"
+import type { SearchMode, SearchScope } from "./memory/search/types.ts"
 import {
   createTuiSearchController,
   formatTuiHitTitle,
   formatTuiLines,
   initialTuiSearchState,
   parseTuiSearchEvent,
+  TUI_SEARCH_LIMITS,
+  TUI_SEARCH_MODES,
   TUI_SEARCH_PANEL_NAME,
+  TUI_SEARCH_SCOPES,
 } from "./tui/state.ts"
 import type { TuiSearchController, TuiSearchState } from "./tui/state.ts"
+
+/** 面板内键盘焦点区域：结果区、查询框或三个选项字段。 */
+type SearchFocus = "panel" | "query" | "mode" | "scope" | "limit"
+const FOCUS_ORDER: readonly SearchFocus[] = ["panel", "query", "mode", "scope", "limit"]
+
+/** 在数组中循环取下一个值；空数组返回原值。 */
+function cycleValue<T>(values: readonly T[], current: T, delta: number): T {
+  if (values.length === 0) return current
+  const index = values.indexOf(current)
+  const base = index < 0 ? 0 : index
+  return values[(base + delta + values.length) % values.length] ?? current
+}
 
 export default Plugin.define({
   id: "project.memory.tui",
@@ -49,57 +66,91 @@ export default Plugin.define({
       const border = theme.border.base
       const raised = theme.background.raised.base
       let scrollbox: ScrollBoxRenderable | undefined
+      let input: InputRenderable | undefined
+      const [focusArea, setFocusArea] = createSignal<SearchFocus>(
+        state().status === "editing" ? "query" : "panel",
+      )
 
-      // 面板拥有输入期间生效；回调和快捷键随面板关闭自动移除。
-      context.keymap.layer(() => ({
-        commands: [
+      // 仅在状态切换时调整焦点：编辑态聚焦搜索框，结果/加载态交回结果区快捷键；
+      // 用 memo 只追踪状态字符串，避免选择值变化等状态更新把焦点重置回查询框。
+      const status = createMemo(() => state().status)
+      createEffect(() => {
+        const current = status()
+        if (current === "editing") {
+          setFocusArea("query")
+        } else if (current === "loading" || current === "ready" || current === "error") {
+          setFocusArea("panel")
+        }
+      })
+
+      // 宿主面板获得输入且焦点在查询框时才聚焦 OpenTUI 输入组件；其他字段用 keymap 处理。
+      createEffect(() => {
+        if (props.panel.focused && focusArea() === "query") {
+          input?.focus()
+        } else {
+          input?.blur()
+        }
+      })
+
+      const cycleFocus = () => {
+        setFocusArea(cycleValue(FOCUS_ORDER, focusArea(), 1))
+      }
+
+      const cycleOption = (field: "mode" | "scope" | "limit", delta: number) => {
+        const current = state()
+        if (field === "mode") {
+          controller.setMode(cycleValue(TUI_SEARCH_MODES, current.mode, delta))
+        } else if (field === "scope") {
+          controller.setScope(cycleValue(TUI_SEARCH_SCOPES, current.scope, delta))
+        } else {
+          controller.setLimit(cycleValue(limitOptions(), current.limit, delta))
+        }
+      }
+
+      const limitOptions = () => {
+        const values = new Set<number>(TUI_SEARCH_LIMITS)
+        values.add(state().limit)
+        return [...values].sort((left, right) => left - right)
+      }
+
+      const optionRow = <T extends string | number>(
+        label: string,
+        field: "mode" | "scope" | "limit",
+        options: readonly T[],
+        current: T,
+        onSelect: (value: T) => void,
+      ) => (
+        <box flexDirection="row" gap={1} alignItems="center">
+          <text fg={focusArea() === field ? accent : theme.text.muted}>{label}</text>
+          <For each={options}>
+            {(option) => {
+              const selected = () => option === current
+              return (
+                <text
+                  fg={selected() ? accent : theme.text.muted}
+                  bg={selected() ? raised : undefined}
+                  onMouseDown={() => {
+                    setFocusArea(field)
+                    if (!selected()) onSelect(option)
+                  }}
+                >
+                  {selected() ? `[${String(option)}]` : ` ${String(option)} `}
+                </text>
+              )
+            }}
+          </For>
+        </box>
+      )
+
+      // 面板拥有输入期间生效；层工厂依赖 focusArea/state，焦点或状态变化时自动更新命令集。
+      context.keymap.layer(() => {
+        const focus = focusArea()
+        const commands = [
           {
-            id: "project.memory.search.up",
-            title: "上一条结果",
-            bind: "up",
-            run: () => controller.selectPrev(),
-          },
-          {
-            id: "project.memory.search.k",
-            title: "上一条结果",
-            bind: "k",
-            run: () => controller.selectPrev(),
-          },
-          {
-            id: "project.memory.search.down",
-            title: "下一条结果",
-            bind: "down",
-            run: () => controller.selectNext(),
-          },
-          {
-            id: "project.memory.search.j",
-            title: "下一条结果",
-            bind: "j",
-            run: () => controller.selectNext(),
-          },
-          {
-            id: "project.memory.search.pageup",
-            title: "向上滚动",
-            bind: "pageup",
-            run: () => scrollbox?.scrollBy({ x: 0, y: -6 }),
-          },
-          {
-            id: "project.memory.search.pagedown",
-            title: "向下滚动",
-            bind: "pagedown",
-            run: () => scrollbox?.scrollBy({ x: 0, y: 6 }),
-          },
-          {
-            id: "project.memory.search.retry",
-            title: "重试搜索",
-            bind: "r",
-            run: () => controller.retry(),
-          },
-          {
-            id: "project.memory.search.fullscreen",
-            title: "切换全屏",
-            bind: "f",
-            run: () => props.panel.toggleFullscreen(),
+            id: "project.memory.search.tab",
+            title: "切换搜索字段",
+            bind: "tab",
+            run: () => cycleFocus(),
           },
           {
             id: "project.memory.search.close",
@@ -107,14 +158,95 @@ export default Plugin.define({
             bind: "escape",
             run: () => props.panel.close(),
           },
-          {
-            id: "project.memory.search.close-q",
-            title: "关闭记忆搜索",
-            bind: "q",
-            run: () => props.panel.close(),
-          },
-        ],
-      }))
+        ]
+        if (focus === "mode" || focus === "scope" || focus === "limit") {
+          commands.push(
+            {
+              id: "project.memory.search.option-prev",
+              title: "上一个选项",
+              bind: "left",
+              run: () => cycleOption(focus, -1),
+            },
+            {
+              id: "project.memory.search.option-next",
+              title: "下一个选项",
+              bind: "right",
+              run: () => cycleOption(focus, 1),
+            },
+            {
+              id: "project.memory.search.submit",
+              title: "执行搜索",
+              bind: "enter",
+              run: () => controller.submit(),
+            },
+          )
+        } else if (focus === "panel") {
+          commands.push(
+            {
+              id: "project.memory.search.up",
+              title: "上一条结果",
+              bind: "up",
+              run: () => controller.selectPrev(),
+            },
+            {
+              id: "project.memory.search.k",
+              title: "上一条结果",
+              bind: "k",
+              run: () => controller.selectPrev(),
+            },
+            {
+              id: "project.memory.search.down",
+              title: "下一条结果",
+              bind: "down",
+              run: () => controller.selectNext(),
+            },
+            {
+              id: "project.memory.search.j",
+              title: "下一条结果",
+              bind: "j",
+              run: () => controller.selectNext(),
+            },
+            {
+              id: "project.memory.search.pageup",
+              title: "向上滚动",
+              bind: "pageup",
+              run: () => scrollbox?.scrollBy({ x: 0, y: -6 }),
+            },
+            {
+              id: "project.memory.search.pagedown",
+              title: "向下滚动",
+              bind: "pagedown",
+              run: () => scrollbox?.scrollBy({ x: 0, y: 6 }),
+            },
+            {
+              id: "project.memory.search.retry",
+              title: "重试搜索",
+              bind: "r",
+              run: () => controller.retry(),
+            },
+            {
+              id: "project.memory.search.edit",
+              title: "编辑搜索词",
+              bind: "/",
+              run: () => setFocusArea("query"),
+            },
+            {
+              id: "project.memory.search.fullscreen",
+              title: "切换全屏",
+              bind: "f",
+              run: () => props.panel.toggleFullscreen(),
+            },
+            {
+              id: "project.memory.search.close-q",
+              title: "关闭记忆搜索",
+              bind: "q",
+              run: () => props.panel.close(),
+            },
+          )
+        }
+        // 提高优先级并用 global 模式，确保焦点在输入框时 Tab/方向键仍由面板字段切换接管。
+        return { mode: "global", priority: 100, commands }
+      })
 
       // 选中项变化时把它滚入可视区域；子元素尚未挂载时 scrollChildIntoView 会忽略。
       createEffect(() => {
@@ -124,6 +256,20 @@ export default Plugin.define({
           align: "nearest",
         })
       })
+
+      const hint = () => {
+        const focus = focusArea()
+        if (focus === "query") {
+          return "输入关键词 · Enter 搜索 · Tab 切换字段 · Esc 关闭"
+        }
+        if (focus === "mode" || focus === "scope" || focus === "limit") {
+          return "←/→ 选择 · Enter 搜索 · Tab 切换字段 · Esc 关闭"
+        }
+        if (state().status === "ready") {
+          return "↑/↓ 或 k/j 移动 · PgUp/PgDn 滚动 · r 重试 · / 编辑 · f 全屏 · Esc 关闭"
+        }
+        return "Tab 切换字段 · / 编辑搜索词 · f 全屏 · Esc 关闭"
+      }
 
       return (
         <box
@@ -146,13 +292,56 @@ export default Plugin.define({
           </box>
 
           <Show when={state().status === "idle"}>
-            <text fg={theme.text.muted}>在会话中执行 /memory-search &lt;关键词&gt; 打开搜索</text>
+            <text fg={theme.text.muted}>在会话中执行 /memory-search 打开搜索</text>
           </Show>
 
           <Show when={state().status !== "idle"}>
-            <text fg={theme.text.muted} wrapMode="word">
-              {`查询：${state().query || "（空）"} · 模式 ${state().mode} · 范围 ${state().scope} · 上限 ${state().limit}`}
-            </text>
+            <box
+              flexDirection="row"
+              gap={1}
+              alignItems="center"
+              onMouseDown={() => setFocusArea("query")}
+            >
+              <text fg={focusArea() === "query" ? accent : theme.text.muted}>查询</text>
+              <box
+                flexGrow={1}
+                border={true}
+                borderStyle="single"
+                borderColor={focusArea() === "query" ? accent : border}
+                paddingLeft={1}
+                paddingRight={1}
+              >
+                <input
+                  ref={(element: InputRenderable) => {
+                    input = element
+                  }}
+                  focused={props.panel.focused && focusArea() === "query"}
+                  value={state().query}
+                  placeholder="输入关键词后按 Enter 搜索"
+                  flexGrow={1}
+                  backgroundColor={raised}
+                  focusedBackgroundColor={raised}
+                  textColor={theme.text.base}
+                  focusedTextColor={theme.text.base}
+                  placeholderColor={theme.text.faint}
+                  onInput={(value: string) => controller.setQuery(value)}
+                  onSubmit={(value: string) => {
+                    controller.setQuery(value)
+                    controller.submit()
+                  }}
+                />
+              </box>
+            </box>
+
+            {optionRow<SearchMode>("模式", "mode", TUI_SEARCH_MODES, state().mode, (value) =>
+              controller.setMode(value),
+            )}
+            {optionRow<SearchScope>("范围", "scope", TUI_SEARCH_SCOPES, state().scope, (value) =>
+              controller.setScope(value),
+            )}
+            {optionRow<number>("上限", "limit", limitOptions(), state().limit, (value) =>
+              controller.setLimit(value),
+            )}
           </Show>
 
           <Show when={state().status === "loading"}>
@@ -183,7 +372,7 @@ export default Plugin.define({
                 }}
                 flexGrow={1}
                 scrollY={true}
-                focused={true}
+                focused={props.panel.focused && focusArea() === "panel"}
                 backgroundColor={theme.background.base}
               >
                 <For each={state().hits}>
@@ -225,7 +414,7 @@ export default Plugin.define({
             </Show>
           </Show>
 
-          <text fg={theme.text.faint}>↑/↓ 或 k/j 移动 · PgUp/PgDn 滚动 · r 重试 · Esc 关闭</text>
+          <text fg={theme.text.faint}>{hint()}</text>
         </box>
       )
     }

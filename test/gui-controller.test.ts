@@ -523,6 +523,50 @@ describe("gui controller", () => {
     expect(harness.calls.filter((call) => call.method === "search")).toHaveLength(0)
   })
 
+  test("空查询搜索事件切换到搜索页与编辑态，预设选项但不发起搜索", async () => {
+    const harness = createHarness(async (method) => {
+      if (method === "overview") {
+        return {
+          ok: true,
+          json: {
+            output: { projectRoot: "/repo", memory: "", memoryChars: 0, daily: [] },
+          },
+        }
+      }
+      return { ok: true, json: { output: {} } }
+    })
+
+    harness.controller.render("s1", "/repo")
+    await harness.flush()
+    harness.setQuery("old")
+    harness.controller.actions.searchRequested(
+      {
+        sessionID: "s1",
+        query: "",
+        mode: "hybrid",
+        scope: "daily",
+        limit: 20,
+        error: "",
+      },
+      "/repo",
+    )
+    await harness.flush()
+
+    expect(harness.getQuery()).toBe("")
+    expect(harness.controller.getState().tab).toBe("search")
+    expect(harness.controller.getState().search).toEqual({
+      status: "idle",
+      query: "",
+      mode: "hybrid",
+      scope: "daily",
+      limit: 20,
+      degraded: false,
+      hits: [],
+      error: "",
+    })
+    expect(harness.calls.filter((call) => call.method === "search")).toHaveLength(0)
+  })
+
   test("其他会话的搜索事件暂存到该会话 render，且不污染当前会话", async () => {
     const harness = createHarness(async (method) => {
       if (method === "overview") {

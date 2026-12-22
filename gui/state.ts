@@ -194,6 +194,29 @@ function applySearchRejected(state: GuiState, message: string): GuiState {
   }
 }
 
+/** 空参数 `/memory-search`：切到搜索页并进入可输入的初始状态，预设选项但不发起搜索。 */
+function applySearchEdit(
+  state: GuiState,
+  mode: GuiSearchMode,
+  scope: GuiSearchScope,
+  limit: number,
+): GuiState {
+  return {
+    ...state,
+    tab: "search",
+    search: {
+      status: "idle",
+      query: "",
+      mode,
+      scope,
+      limit,
+      degraded: false,
+      hits: [],
+      error: "",
+    },
+  }
+}
+
 /**
  * 解析并归一化 `searchRequested` 事件数据。
  * 缺少有效 sessionID 时返回 undefined；其余字段做保守归一化，错误事件只要求 sessionID。
@@ -358,6 +381,7 @@ module.exports = {
   applySearchSuccess,
   applySearchFailure,
   applySearchRejected,
+  applySearchEdit,
   parseSearchEvent,
   cancelSearchLoading,
   setTab,

@@ -146,10 +146,59 @@ describe("tui search state", () => {
 
   test("事件携带错误时直接展示错误且不调用 RPC", () => {
     const harness = createHarness(async () => ({}))
-    harness.controller.handleEvent(event({ query: "", error: "用法：/memory-search <关键词>" }))
+    harness.controller.handleEvent(event({ query: "", error: "scope 无效" }))
     expect(harness.calls).toHaveLength(0)
     expect(harness.controller.getState().status).toBe("error")
-    expect(harness.controller.getState().error).toContain("用法：/memory-search")
+    expect(harness.controller.getState().error).toContain("scope 无效")
+  })
+
+  test("空查询事件进入编辑态，输入并提交后才调用 RPC，且沿用事件预设选项", async () => {
+    const harness = createHarness(async () => ({ degraded: false, hits: [] }))
+    harness.controller.handleEvent(event({ query: "", mode: "hybrid", scope: "daily", limit: 20 }))
+    expect(harness.calls).toHaveLength(0)
+    expect(harness.controller.getState()).toMatchObject({
+      sessionID: "s1",
+      query: "",
+      mode: "hybrid",
+      scope: "daily",
+      limit: 20,
+      status: "editing",
+      error: "",
+    })
+
+    harness.controller.setQuery("deploy")
+    expect(harness.controller.getState().query).toBe("deploy")
+    harness.controller.submit()
+    expect(harness.calls).toEqual([
+      { sessionID: "s1", query: "deploy", mode: "hybrid", scope: "daily", limit: 20 },
+    ])
+    await flush()
+    expect(harness.controller.getState().status).toBe("ready")
+  })
+
+  test("编辑态切换选项不自动搜索；已有结果态切换选项按新参数重跑", async () => {
+    const harness = createHarness(async () => ({ degraded: false, hits: [] }))
+    harness.controller.handleEvent(event({ query: "" }))
+    harness.controller.setMode("semantic")
+    expect(harness.calls).toHaveLength(0)
+    expect(harness.controller.getState().mode).toBe("semantic")
+
+    harness.controller.setQuery("deploy")
+    harness.controller.submit()
+    await flush()
+    expect(harness.calls).toHaveLength(1)
+
+    harness.controller.setScope("daily")
+    expect(harness.controller.getState().scope).toBe("daily")
+    expect(harness.calls[1]).toEqual({
+      sessionID: "s1",
+      query: "deploy",
+      mode: "semantic",
+      scope: "daily",
+      limit: 10,
+    })
+    await flush()
+    expect(harness.controller.getState().status).toBe("ready")
   })
 
   test("旧搜索响应被新事件丢弃，不覆盖新结果", async () => {

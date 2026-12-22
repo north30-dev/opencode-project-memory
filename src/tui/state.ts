@@ -6,8 +6,13 @@
  */
 import type { SearchMode, SearchScope } from "../memory/search/types.ts"
 
-const MODES: readonly SearchMode[] = ["keyword", "semantic", "hybrid"]
-const SCOPES: readonly SearchScope[] = ["all", "memory", "daily"]
+/** 面板内可选检索模式（顺序即键盘/界面循环顺序）。 */
+export const TUI_SEARCH_MODES: readonly SearchMode[] = ["keyword", "semantic", "hybrid"]
+/** 面板内可选检索范围。 */
+export const TUI_SEARCH_SCOPES: readonly SearchScope[] = ["all", "memory", "daily"]
+/** 面板内可选结果上限。 */
+export const TUI_SEARCH_LIMITS: readonly number[] = [5, 10, 20, 50]
+
 const DEFAULT_LIMIT = 10
 const MAX_LIMIT = 50
 
@@ -50,7 +55,11 @@ export interface TuiSearchState {
   readonly mode: SearchMode
   readonly scope: SearchScope
   readonly limit: number
-  readonly status: "idle" | "loading" | "ready" | "error"
+  /**
+   * idle：尚未收到事件；editing：交互式搜索框模式（空参数命令打开，尚未搜索）；
+   * loading/ready/error：一次搜索请求的状态。
+   */
+  readonly status: "idle" | "editing" | "loading" | "ready" | "error"
   readonly degraded: boolean
   readonly hits: readonly TuiSearchHit[]
   readonly error: string
@@ -67,8 +76,16 @@ export interface TuiSearchControllerDeps {
 /** TUI 搜索控制器接口。 */
 export interface TuiSearchController {
   getState(): TuiSearchState
-  /** 处理已解析的服务端事件：错误直接展示，成功则发起搜索并丢弃过期响应。 */
+  /** 处理已解析的服务端事件：错误直接展示，空查询进入搜索框模式，否则发起搜索。 */
   handleEvent(event: TuiSearchEvent): void
+  /** 更新输入框文本（不自动搜索，等待用户提交）。 */
+  setQuery(query: string): void
+  /** 更新检索选项；已有搜索态时按新选项重跑。 */
+  setMode(mode: SearchMode): void
+  setScope(scope: SearchScope): void
+  setLimit(limit: number): void
+  /** 用当前输入框内容与选项发起搜索。 */
+  submit(): void
   /** 按上次成功的请求重试；没有可用请求时不做任何事。 */
   retry(): void
   selectPrev(): void
@@ -113,9 +130,27 @@ export function parseTuiSearchEvent(raw: unknown): TuiSearchEvent | undefined {
   return { sessionID, query, mode, scope, limit, error }
 }
 
+/** 进入交互式搜索框模式：保留事件预设的选项，清空旧结果与错误。 */
+export function applyTuiEventEdit(state: TuiSearchState, event: TuiSearchEvent): TuiSearchState {
+  return {
+    ...state,
+    sessionID: event.sessionID,
+    query: "",
+    mode: event.mode,
+    scope: event.scope,
+    limit: event.limit,
+    status: "editing",
+    degraded: false,
+    hits: [],
+    error: "",
+    selected: 0,
+  }
+}
+
 /** 进入加载态：记录本次查询参数并清空旧结果。 */
 export function applyTuiEventStarted(state: TuiSearchState, event: TuiSearchEvent): TuiSearchState {
   return {
+    ...state,
     sessionID: event.sessionID,
     query: event.query,
     mode: event.mode,
@@ -204,8 +239,8 @@ export function formatTuiHitTitle(hit: TuiSearchHit): string {
 
 /**
  * 创建 TUI 搜索控制器。
- * - 每次事件/重试递增请求序号，旧响应返回时序号不一致直接丢弃；
- * - 事件错误不发起 RPC，直接进入错误态；
+ * - 每次事件/重试/提交递增请求序号，旧响应返回时序号不一致直接丢弃；
+ * - 事件错误不发起 RPC，直接进入错误态；空查询事件进入编辑态；
  * - dispose 递增序号，避免热重载后旧响应写回已销毁的视图。
  */
 export function createTuiSearchController(deps: TuiSearchControllerDeps): TuiSearchController {
@@ -220,18 +255,21 @@ export function createTuiSearchController(deps: TuiSearchControllerDeps): TuiSea
 
   function run(request: TuiSearchRequest): void {
     const seq = ++requestSeq
-    lastRequest = request
-    if (request.query === "") {
+    const query = request.query.trim()
+    if (query === "") {
+      lastRequest = undefined
       emit(applyTuiSearchFailure(state, "请输入关键词"))
       return
     }
+    const normalized: TuiSearchRequest = { ...request, query }
+    lastRequest = normalized
     emit(
       applyTuiEventStarted(state, {
-        ...request,
+        ...normalized,
         error: "",
       }),
     )
-    void deps.search(request).then(
+    void deps.search(normalized).then(
       (output) => {
         if (seq !== requestSeq) return
         emit(applyTuiSearchSuccess(state, output))
@@ -243,6 +281,30 @@ export function createTuiSearchController(deps: TuiSearchControllerDeps): TuiSea
     )
   }
 
+  /** 更新选项；已有搜索态时按新选项立即重跑，编辑态只更新选择。 */
+  function updateOption(patch: Partial<Pick<TuiSearchState, "mode" | "scope" | "limit">>): void {
+    const next: TuiSearchState = { ...state, ...patch }
+    const unchanged =
+      next.mode === state.mode && next.scope === state.scope && next.limit === state.limit
+    if (unchanged) return
+    state = next
+    if (
+      state.sessionID !== "" &&
+      state.query.trim() !== "" &&
+      (state.status === "loading" || state.status === "ready" || state.status === "error")
+    ) {
+      run({
+        sessionID: state.sessionID,
+        query: state.query,
+        mode: state.mode,
+        scope: state.scope,
+        limit: state.limit,
+      })
+      return
+    }
+    emit(state)
+  }
+
   return {
     getState: () => state,
     handleEvent(event) {
@@ -252,12 +314,40 @@ export function createTuiSearchController(deps: TuiSearchControllerDeps): TuiSea
         emit(applyTuiEventError(event))
         return
       }
+      if (event.query === "") {
+        lastRequest = undefined
+        emit(applyTuiEventEdit(state, event))
+        return
+      }
       run({
         sessionID: event.sessionID,
         query: event.query,
         mode: event.mode,
         scope: event.scope,
         limit: event.limit,
+      })
+    },
+    setQuery(query) {
+      if (state.query === query) return
+      emit({ ...state, query })
+    },
+    setMode(mode) {
+      updateOption({ mode })
+    },
+    setScope(scope) {
+      updateOption({ scope })
+    },
+    setLimit(limit) {
+      updateOption({ limit: normalizeLimit(limit) })
+    },
+    submit() {
+      if (state.sessionID === "") return
+      run({
+        sessionID: state.sessionID,
+        query: state.query,
+        mode: state.mode,
+        scope: state.scope,
+        limit: state.limit,
       })
     },
     retry() {
@@ -321,11 +411,11 @@ function normalizeLimit(value: unknown): number {
 }
 
 function isMode(value: unknown): value is SearchMode {
-  return typeof value === "string" && (MODES as readonly string[]).includes(value)
+  return typeof value === "string" && (TUI_SEARCH_MODES as readonly string[]).includes(value)
 }
 
 function isScope(value: unknown): value is SearchScope {
-  return typeof value === "string" && (SCOPES as readonly string[]).includes(value)
+  return typeof value === "string" && (TUI_SEARCH_SCOPES as readonly string[]).includes(value)
 }
 
 /** 判断值是否为非空对象记录（数组也会被当作 object，调用方按需再排除）。 */

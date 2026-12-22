@@ -103,8 +103,21 @@ describe("parseSearchCommand", () => {
     })
   })
 
-  test("空查询与非法参数返回用法或错误提示", () => {
-    expect(parseSearchCommand("   ")).toMatchObject({ ok: false })
+  test("空查询保留选项进入交互模式，非法参数返回错误提示", () => {
+    expect(parseSearchCommand("   ")).toEqual({
+      ok: true,
+      query: "",
+      mode: "keyword",
+      scope: "all",
+      limit: 10,
+    })
+    expect(parseSearchCommand("--scope=daily --mode=hybrid --limit=20")).toEqual({
+      ok: true,
+      query: "",
+      mode: "hybrid",
+      scope: "daily",
+      limit: 20,
+    })
     expect(parseSearchCommand("deploy --scope=bad")).toMatchObject({
       ok: false,
       message: "scope 无效：bad，应为 all、memory 或 daily",
@@ -151,12 +164,22 @@ describe("/memory-search 命令", () => {
       })
 
       await command?.execute({ sessionID: "s1", prompt: { text: "  " } })
-      expect(harness.events[2]?.name).toBe("searchRequested")
-      expect(harness.events[2]?.data.sessionID).toBe("s1")
-      expect(String(harness.events[2]?.data.error)).toContain("用法：/memory-search")
+      expect(harness.events[2]).toEqual({
+        name: "searchRequested",
+        data: { sessionID: "s1", mode: "keyword", scope: "all", limit: 10 },
+      })
+
+      await command?.execute({
+        sessionID: "s1",
+        prompt: { text: "--scope=daily --mode=hybrid --limit=20" },
+      })
+      expect(harness.events[3]).toEqual({
+        name: "searchRequested",
+        data: { sessionID: "s1", mode: "hybrid", scope: "daily", limit: 20 },
+      })
 
       await command?.execute({ sessionID: "s1", prompt: { text: "deploy --scope=bad" } })
-      expect(String(harness.events[3]?.data.error)).toContain("scope 无效")
+      expect(String(harness.events[4]?.data.error)).toContain("scope 无效")
 
       expect(harness.syntheticCalls()).toBe(0)
       expect(harness.promptCalls()).toBe(0)

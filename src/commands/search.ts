@@ -28,10 +28,11 @@ export type ParsedSearchCommand =
     }
   | { readonly ok: false; readonly message: string }
 
-const USAGE =
-  "用法：/memory-search <关键词> [--scope=all|memory|daily] [--mode=keyword|semantic|hybrid] [--limit=N]"
-
-/** 解析 `/memory-search <query> [--scope=...] [--mode=...] [--limit=N]`。 */
+/**
+ * 解析 `/memory-search <query> [--scope=...] [--mode=...] [--limit=N]`。
+ * 允许空查询：返回 `ok: true` 且 `query` 为空，由客户端打开交互式搜索框模式；
+ * 仅当选项非法时返回错误提示。
+ */
 export function parseSearchCommand(text: string): ParsedSearchCommand {
   let query = text
   let mode: SearchMode = "keyword"
@@ -68,7 +69,6 @@ export function parseSearchCommand(text: string): ParsedSearchCommand {
 
   if (failure) return { ok: false, message: failure }
   query = query.trim()
-  if (query === "") return { ok: false, message: USAGE }
   return { ok: true, query, mode, scope, limit }
 }
 
@@ -117,13 +117,14 @@ export async function registerSearchCommand(
           }
           await emit({
             sessionID,
-            query: parsed.query,
+            // 空查询时省略 query，客户端据此进入交互式搜索框模式。
+            ...(parsed.query === "" ? {} : { query: parsed.query }),
             mode: parsed.mode,
             scope: parsed.scope,
             limit: parsed.limit,
           })
           log.debug(
-            `memory-search 事件 session=${sessionID} mode=${parsed.mode} scope=${parsed.scope} limit=${parsed.limit}`,
+            `memory-search 事件 session=${sessionID} query=${parsed.query === "" ? "(empty)" : parsed.query} mode=${parsed.mode} scope=${parsed.scope} limit=${parsed.limit}`,
           )
         } catch (error) {
           log.error(`memory-search 失败：${errorMessage(error)}`)

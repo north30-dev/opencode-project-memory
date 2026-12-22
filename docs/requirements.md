@@ -167,7 +167,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-5.3 | `/memory-consolidate [days]`：让 AI 读取最近 N 天 daily，合并去重改写 `MEMORY.md` | P1 |
 | FR-5.4 | `days` 默认 7，上限 90；非法值回落默认值并说明 | P1 |
 | FR-5.5 | 无日志时不产生任何写入，仅回复"无可整理内容" | P1 |
-| FR-5.6 | `/memory-search <query> [--scope=all\|memory\|daily] [--mode=keyword\|semantic\|hybrid] [--limit=N]`：服务端解析参数并通过 RPC `searchRequested` 事件通知 TUI/Desktop 打开侧面板展示检索结果，**不得调用 `ctx.session.synthetic` / `ctx.session.prompt` 触发模型回合**；空查询或非法参数通过事件把错误/用法交给客户端展示；RPC 不可用或事件发送失败时记录日志 | P1 |
+| FR-5.6 | `/memory-search [query] [--scope=all\|memory\|daily] [--mode=keyword\|semantic\|hybrid] [--limit=N]`：服务端解析参数并通过 RPC `searchRequested` 事件通知 TUI/Desktop 打开侧面板展示检索结果，**不得调用 `ctx.session.synthetic` / `ctx.session.prompt` 触发模型回合**；空查询（仅命令或仅选项）打开交互式搜索框并预设选项，非法参数通过事件把错误交给客户端展示；RPC 不可用或事件发送失败时记录日志 | P1 |
 
 ### FR-6 配置
 
@@ -207,7 +207,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-9.7 | 文案走宿主 i18n，提供 `locales/zh.json` 与 `locales/en.json`，缺失时回退 en | P2 |
 | FR-9.8 | 目标宿主为 OpenCode Desktop 2.6.x（GUI contract 1.22）；宿主不支持时 GUI 不加载，服务端功能不受影响 | P0 |
 | FR-9.9 | GUI 页面使用宿主提供的 `ui.*` 声明式节点与 `ctx.CreateSignal()`，不引入 React/Solid 等前端框架，不增加打包步骤 | P0 |
-| FR-9.10 | GUI 订阅 `rpc.project-memory.searchRequested` 事件：预设搜索框、模式/范围/上限并切到搜索页触发搜索；错误事件展示错误；通过 `Layout.OpenPanel("main", { sessionId })` 打开事件所属会话的面板，不把其他会话的事件套到当前面板；连接随窗口半区停止自动结束 | P0 |
+| FR-9.10 | GUI 订阅 `rpc.project-memory.searchRequested` 事件：空查询事件切到搜索页并预设模式/范围/上限、清空输入框等待用户输入，不报错也不发起搜索；非空查询预设搜索框与参数并触发搜索；错误事件展示错误；通过 `Layout.OpenPanel("main", { sessionId })` 打开事件所属会话的面板，不把其他会话的事件套到当前面板；连接随窗口半区停止自动结束 | P0 |
 
 ### FR-10 RPC 与检索（0.2.0，预留向量检索）
 
@@ -234,8 +234,8 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-11.1 | 通过 `package.json` 的 `./tui` 导出 TUI 插件入口，使用 `@opencode/plugin/tui` 的 `Plugin.define({ id, setup })` 风格；仅作为 devDependency 使用类型，OpenTUI/Solid 由宿主提供（`peerDependencies` 均为可选） | P0 |
 | FR-11.2 | `setup` 自动订阅 RPC `searchRequested` 事件，返回 cleanup 取消订阅；只处理当前 TUI location 且当前会话匹配的事件，避免跨会话串数据 | P0 |
 | FR-11.3 | 通过 `context.ui.slot({ append: "session.panel" })` 注册带插件前缀的面板名（`project-memory.search`），收到事件后用 `context.ui.panel.open(name, { presentation: "panel" })` 打开当前会话侧面板 | P0 |
-| FR-11.4 | 面板只读展示查询词与 `mode`/`scope`/`limit`、loading/空结果/错误/`degraded` 降级提示、命中列表（路径:行号、heading/date、片段）；数据经 `context.client.rpc(MemoryRpc).search(...)` 获取，不直接读写文件 | P0 |
-| FR-11.5 | 面板请求必须做序号竞态处理（旧响应不得覆盖新查询），并支持键盘上下移动/滚动/全屏/关闭及关闭入口，使用 `context.theme` 语义 token 适配主题 | P0 |
+| FR-11.4 | 面板只读展示内置搜索输入框、可选的 `mode`/`scope`/`limit`、loading/空结果/错误/`degraded` 降级提示与命中列表（路径:行号、heading/date、片段）；空参数 `/memory-search` 进入交互式搜索框模式并预设选项，不显示用法错误；数据经 `context.client.rpc(MemoryRpc).search(...)` 获取，不直接读写文件 | P0 |
+| FR-11.5 | 面板请求必须做序号竞态处理（旧响应不得覆盖新查询），并支持键盘编辑/切换字段（Tab、←/→ 选择选项、Enter 搜索）、上下移动/滚动/全屏/关闭，使用 `context.theme` 语义 token 适配主题 | P0 |
 | FR-11.6 | 0.2.0 TUI 面板只读，不提供写入、不注册本地 `/memory-search` 斜杠命令（搜索由服务端命令事件触发） | P1 |
 
 
@@ -302,9 +302,9 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | AC-18 | 服务端插件加载失败 | GUI 不出现，服务端其他功能与记忆文件不受影响 |
 | AC-19 | 0.2.0 断网运行 | 面板与关键词检索正常工作，无任何网络请求 |
 | AC-20 | 会话中让 AI 查找某条历史记录或约定 | AI 调用 `memory_search`，返回匹配的路径、行号与片段；`semantic`/`hybrid` 请求给出降级说明且仍返回关键词结果 |
-| AC-21 | 执行 `/memory-search deploy --scope=daily` | 服务端仅发出 `searchRequested` 事件，不调用 `synthetic`/`prompt`、不触发模型回合；TUI 或 Desktop 收到后打开搜索侧面板并展示匹配的 daily 路径、行号与片段；空查询/非法参数在面板中显示用法或错误 |
-| AC-22 | 在 TUI 当前会话执行 `/memory-search` | 当前会话侧面板打开，显示 loading、结果/空结果/错误/降级提示与片段；键盘可移动/滚动/关闭；旧查询响应不覆盖新查询；其他会话的事件不会污染当前面板 |
-| AC-23 | Desktop 当前打开其他会话时执行 `/memory-search` | Desktop 订阅事件后打开事件所属会话的「项目记忆」面板，切到搜索页并预设查询、模式、范围、上限后展示结果（错误事件只显示错误），仍只使用 `server-rpc` |
+| AC-21 | 执行 `/memory-search deploy --scope=daily` 与无参数 `/memory-search` | 服务端仅发出 `searchRequested` 事件，不调用 `synthetic`/`prompt`、不触发模型回合；带查询词时 TUI/Desktop 打开搜索侧面板并展示匹配的 daily 路径、行号与片段；无参数时打开交互式搜索框并预设选项，不显示用法错误；非法参数显示错误 |
+| AC-22 | 在 TUI 当前会话执行 `/memory-search` 并输入关键词、切换模式/范围/上限 | 当前会话侧面板打开搜索框模式；Tab 切换字段、←/→ 选择模式/范围/上限、Enter 搜索，显示 loading、结果/空结果/错误/降级提示与片段；键盘可移动/滚动/关闭；旧查询响应不覆盖新查询；其他会话的事件不会污染当前面板 |
+| AC-23 | Desktop 当前打开其他会话时执行 `/memory-search` | Desktop 订阅事件后打开事件所属会话的「项目记忆」面板，切到搜索页并预设查询/模式/范围/上限后展示结果；空查询时停在可编辑搜索页等待输入，不报错；错误事件只显示错误，仍只使用 `server-rpc` |
 
 ---
 

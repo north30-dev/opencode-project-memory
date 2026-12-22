@@ -230,15 +230,17 @@ function createController(deps: GuiControllerDeps): GuiController {
     }
 
     const query = event.query.trim()
+    if (query === "") {
+      // 空参数命令打开交互式搜索：清空输入框并预设选项，等待用户输入后再搜索。
+      deps.queryEditor.SetText("")
+      state = controllerStateLib.applySearchEdit(state, event.mode, event.scope, event.limit)
+      deps.fire()
+      return
+    }
     state = controllerStateLib.setTab(state, "search")
     state = controllerStateLib.setSearchMode(state, event.mode)
     state = controllerStateLib.setSearchScope(state, event.scope)
     state = controllerStateLib.setSearchLimit(state, event.limit)
-    if (query === "") {
-      state = controllerStateLib.applySearchRejected(state, deps.i18n.T("search.queryRequired"))
-      deps.fire()
-      return
-    }
     deps.queryEditor.SetText(query)
     runSearch({
       query,
