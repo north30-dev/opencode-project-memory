@@ -10,9 +10,9 @@
 └── daily/YYYY-MM-DD.md    # 按需读取的日志，从不注入
 ```
 
-**当前状态：0.1.0 功能与发布准备已完成，CI 已通过，零运行时依赖，尚未打 tag / 发布。** `src/`、`test/`、`.github/workflows/ci.yml`、`SECURITY.md`、`publish.yml` 均已就绪；开发环境运行时与桌面端均为 OpenCode 2.6.6。发布名不能用无 scope 的 `opencode-project-memory`（已被一个 V1 包占用，且该包在 OpenCode 2.x 下不可用）。
+**当前状态：0.1.0 功能与发布准备已完成，CI 已通过，零运行时依赖，尚未打 tag / 发布。** `src/`、`test/`、`.github/workflows/ci.yml`、`SECURITY.md`、`publish.yml` 均已就绪；开发环境运行时与桌面端均为 OpenCode 2.6.7。发布名不能用无 scope 的 `opencode-project-memory`（已被一个 V1 包占用，且该包在 OpenCode 2.x 下不可用）。
 
-**0.2.0 开发在 `feature/0.2.0-gui-search` 分支进行；发版策略（用户明确要求）：等向量检索也完成后再统一打 tag / 发布 0.2.0，当前不打 tag、不发布。** M5/M6/M6.5 已完成：`src/rpc.ts`（`overview`/`readDaily`/`search` + `updated`/`searchRequested` 事件，RPC id `project-memory`，导出 `./rpc`）、`src/memory/search/`、`gui/` 只读面板（`./gui-experimental`，仍只申请 `server-rpc`，全部数据走 `Server.RpcAsync` 并带 `{ directory }`，并订阅 `rpc.project-memory.searchRequested`）、TUI 插件 `./tui`（`src/tui.tsx` + `src/tui/state.ts`，`session.panel` 只读搜索面板，内置搜索输入框与可选的模式/范围；无参数 `/memory-search` 进入交互式编辑态而非用法错误；用户搜索不限制条数）、`/memory-search` 通过 RPC 事件桥接客户端（**不调用 `ctx.session.synthetic`/`prompt`，不触发模型回合**）。`tsconfig.tui.json`、`gui/tsconfig.json`、Prettier、`scripts/check-gui-bundle.mjs` 已接入 `check` 与 CI；`test/*` 覆盖命令事件、RPC 事件、TUI 状态控制器、GUI 事件/竞态。剩余：Windows Desktop 连 WSL 实测 AC-13~19、真实 TUI/Desktop 交互实测 AC-21~23，以及暂缓的 0.2.0 发布流程。
+**0.2.0 开发在 `feature/0.2.0-gui-search` 分支进行；发版策略（用户明确要求）：等向量检索也完成后再统一打 tag / 发布 0.2.0，当前不打 tag、不发布。** M5/M6/M6.5 已完成：`src/rpc.ts`（`overview`/`readDaily`/`search` + `updated`/`searchRequested` 事件，RPC id `project-memory`，导出 `./rpc`）、`src/memory/search/`、`gui/` 只读面板（`./gui-experimental`，仍只申请 `server-rpc`，全部数据走 `Server.RpcAsync` 并带 `{ directory }`，并订阅 `rpc.project-memory.searchRequested`）、TUI 插件 `./tui`（`src/tui.tsx` + `src/tui/state.ts`，`session.panel` 只读搜索面板，内置搜索输入框与可选的模式/范围；无参数 `/memory-search` 进入交互式编辑态而非用法错误；用户搜索不限制条数）、`/memory-search` 通过 RPC 事件桥接客户端（**不调用 `ctx.session.synthetic`/`prompt`，不触发模型回合**）。`tsconfig.tui.json`、`gui/tsconfig.json`、Prettier、`scripts/check-gui-bundle.mjs` 已接入 `check` 与 CI；`test/*` 覆盖命令事件、RPC 事件、TUI 状态控制器、GUI 事件/竞态。AC-13~23 已在 OpenCode 2.6.7 下实测通过（WSL 服务端 + 隔离 TUI + Windows Desktop 界面，记录见 `docs/manual-test.md`）。剩余：向量检索 M8（待决策并修订 NFR-1/2/3），以及暂缓的 0.2.0 发布流程。
 
 ## 开发计划
 
@@ -20,7 +20,7 @@
 
 1. **Desktop GUI 部分（已完成）**：`gui/plugin.toml` + `gui/init.ts`，`package.json` 的 `./gui-experimental` 与 `./rpc` 导出，面板/命令/入口均已就绪。
 2. **GUI 与检索并行在 0.2.0 落地（已完成 M5/M6/M6.5）**：服务端 `rpc.ts` + 搜索抽象/分块/关键词实现，只读 GUI 面板与 TUI 面板（长期记忆/日志/搜索）；`/memory-search` 走 RPC `searchRequested` 事件桥接。
-3. **向量检索（M8）**：待决策并修订 NFR-1/2/3 后实现；完成后统一进行 Windows Desktop 实测与 0.2.0 发布，写入类操作仍留到后续版本。
+3. **向量检索（M8）**：待决策并修订 NFR-1/2/3 后实现；完成后统一打 tag / 发布 0.2.0，写入类操作仍留到后续版本。
 
 已确认的约束（详见 docs/design.md §1.4、§4.6–4.9）：
 

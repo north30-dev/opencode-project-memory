@@ -4,7 +4,7 @@
 |---|---|
 | 文档版本 | v1.4 |
 | 日期 | 2026-12-22 |
-| 状态 | 0.1.0 已实现；0.2.0（Desktop GUI + TUI 面板 + 关键词检索 + 搜索事件桥接）已实现，真实 TUI/Desktop 交互待实测 |
+| 状态 | 0.1.0 已实现；0.2.0（Desktop GUI + TUI 面板 + 关键词检索 + 搜索事件桥接）已实现并完成 AC-13~23 实测，待 M8 向量检索后统一发布 |
 | 目标版本 | 0.2.0（GUI + TUI + 关键词检索）；后续版本（向量检索） |
 | 关联文档 | [需求文档](./requirements.md) |
 
@@ -371,7 +371,7 @@ export default plugin
 
 规则：
 1. 追加当天日志用 memory_append(target="daily", content="...")，会自动加时间戳
-2. 回忆历史细节、daily 记录或项目约定时用 memory_search(query="...", scope="all|memory|daily")，返回路径、行号与片段；需要全文再用 Read 打开（手动查找可用 /memory-search <关键词>）
+2. 回忆历史细节、daily 记录或项目约定时用 memory_search(query="...", limit=10, scope="all|memory|daily")（limit 必填，上限 50），返回路径、行号与片段；需要全文再用 Read 打开（手动查找可用 /memory-search <关键词>）
 3. 修改长期记忆直接用 Edit 改 .opencode/memory/MEMORY.md；改之前先合并去重，保持精炼
 4. 写入 daily 的时机（必须执行）：只要本轮完成了可交付改动、做出技术决策、踩到坑或用户表达了偏好，就在给出最终回复前主动调用 memory_append(target="daily", content="...")，不要等用户提醒
 5. 写入 MEMORY.md 的时机：跨会话仍然成立的约定/决策/坑；一次性细节留在 daily
@@ -1205,11 +1205,11 @@ jobs:
 - `npx tsc --noEmit -p gui/tsconfig.json`（contract 1.22 类型）；
 - `scripts/check-gui-bundle.mjs` 校验远程 GUI bundle 限制；
 - `src/tui/state.ts`、`gui/state.ts`、`gui/panel.ts` 等与宿主无关逻辑进入 `bun test`（不引入真实 Solid/OpenTUI 渲染器）；
-- 真实宿主内手动验收 AC-13 ~ AC-23（TUI 侧面板渲染、快捷键与滚动需真实 TUI 实测；Desktop 的 `OnEvent` 投递与跨会话 `OpenPanel` 需 Windows Desktop + WSL 实测）。
+- 真实宿主内手动验收 AC-13 ~ AC-23 已完成（2026-12-23，OpenCode 2.6.7，记录见 `docs/manual-test.md`）。
 
 ### 11.4 端到端（手动，验收用）
 
-按 `requirements.md` 的 AC-1 ~ AC-23 逐条执行（其中 AC-21~23 的真实 TUI/Desktop 交互尚未实测，需发布前补齐），记录到 `docs/manual-test.md`（P2）。
+按 `requirements.md` 的 AC-1 ~ AC-23 逐条执行，记录到 `docs/manual-test.md`（AC-13~23 已于 2026-12-23 实测通过）。
 
 ---
 
@@ -1224,8 +1224,8 @@ jobs:
 | M4 | README、CHANGELOG、0.1.0 发布、GitHub Release | 全新目录安装实测通过 |
 | M5 | 升级 `@opencode/plugin` 2.6.6；`rpc.ts` 契约 + `overview`/`readDaily` + 搜索抽象 + 分块 + `KeywordProvider` | RPC 集成测试通过；`tsc` 与现有测试全绿（AC-15/16） |
 | M6 | `gui/plugin.toml` + `gui/init.ts` 只读面板（长期记忆/日志/搜索）+ 入口命令 + locale + GUI 类型检查与 bundle 检查 | Windows Desktop 连 WSL 服务端可打开面板并搜索（AC-13/14/17/18） |
-| M6.5 | RPC `searchRequested` 事件桥接 + TUI 插件 `./tui`（`session.panel` / 状态控制器 / 键盘交互）+ Desktop 事件订阅 | 命令不触发模型回合、TUI/Desktop 事件单测与 `check` 全绿；真实 TUI/Desktop 交互待实测（AC-21~23） |
-| M7 | README/CHANGELOG 更新、Windows Desktop 实测 AC-13~19（断网可用） | AC-19 通过；发布暂缓，与 M8 完成后统一进行 |
+| M6.5 | RPC `searchRequested` 事件桥接 + TUI 插件 `./tui`（`session.panel` / 状态控制器 / 键盘交互）+ Desktop 事件订阅 | 命令不触发模型回合、TUI/Desktop 事件单测与 `check` 全绿；AC-21~23 实测通过 |
+| M7 | README/CHANGELOG 更新、Windows Desktop 实测 AC-13~19（断网可用） | AC-19 通过；发布暂缓，与 M8 完成后统一进行（AC-13~19/23 已实测通过） |
 | M8 | 向量检索：`EmbeddingProvider`/`IndexStore`/`VectorProvider`/`HybridProvider`、索引构建、GUI 搜索模式开关；完成后统一打 tag / 发布 0.2.0 | 需先修订 NFR-1/2/3 并选定嵌入方案；`git tag`/发布流程在向量完成后执行 |
 
 ---
@@ -1317,7 +1317,7 @@ jobs:
 
 规则：
 1. 追加当天日志用 memory_append(target="daily", content="...")，会自动加时间戳
-2. 回忆历史细节、daily 记录或项目约定时用 memory_search(query="...", scope="all|memory|daily")，返回路径、行号与片段；需要全文再用 Read 打开（手动查找可用 /memory-search <关键词>）
+2. 回忆历史细节、daily 记录或项目约定时用 memory_search(query="...", limit=10, scope="all|memory|daily")（limit 必填，上限 50），返回路径、行号与片段；需要全文再用 Read 打开（手动查找可用 /memory-search <关键词>）
 3. 修改长期记忆直接用 Edit 改 .opencode/memory/MEMORY.md；改之前先合并去重，保持精炼
 4. 写入 daily 的时机（必须执行）：只要本轮完成了可交付改动、做出技术决策、踩到坑或用户表达了偏好，就在给出最终回复前主动调用 memory_append(target="daily", content="...")，不要等用户提醒
 5. 写入 MEMORY.md 的时机：跨会话仍然成立的约定/决策/坑；一次性细节留在 daily
