@@ -51,7 +51,7 @@ module.exports = plugin.defineWindow((ctx) => {
     maxRetries: ctx.CreateEditor("1"),
     queryPrefix: ctx.CreateEditor(""),
     passagePrefix: ctx.CreateEditor(""),
-    minScore: ctx.CreateEditor("0.2"),
+    minScore: ctx.CreateEditor(""),
   }
   const embeddingEditorConnections = Object.values(embeddingEditors).map((editor) =>
     editor.Changed.Connect(() => {

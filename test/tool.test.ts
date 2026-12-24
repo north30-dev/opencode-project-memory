@@ -160,6 +160,10 @@ describe("memory_search 工具", () => {
 
         const limited = await runTool(harness.tools, "search", { query: "deploy", limit: 1 })
         expect(limited).toContain("找到 1 条结果")
+        expect(limited).toContain("共 2 条匹配，已截断至前 1 条")
+
+        const clamped = await runTool(harness.tools, "search", { query: "deploy", limit: 100 })
+        expect(clamped).toContain("limit=100 超过上限，已截断为 50")
       } finally {
         cleanup()
       }
@@ -178,7 +182,7 @@ describe("memory_search 工具", () => {
           limit: 10,
         })
         expect(semantic).toContain("已降级为关键词检索")
-        expect(semantic).toContain("找到 2 条结果（mode=keyword）")
+        expect(semantic).toContain("找到 2 条结果（mode=keyword，degraded=true）")
 
         const hybrid = await runTool(harness.tools, "search", {
           query: "deploy",
@@ -236,6 +240,25 @@ describe("memory_search 工具", () => {
           })
           expect(hybrid).toContain("（mode=hybrid）")
           expect(hybrid).not.toContain("已降级")
+
+          // 未指定 mode 时默认优先 hybrid，并输出运行画像与语料边界。
+          const automatic = await runTool(harness.tools, "search", { query: "上线", limit: 10 })
+          expect(automatic).toContain("（mode=hybrid）")
+          expect(automatic).toContain("运行画像：")
+          expect(automatic).toContain("model=mock-embed")
+          expect(automatic).toContain("阈值=0.2（手动覆盖）")
+          expect(automatic).toContain("语料范围=MEMORY.md + daily/*.md")
+
+          // keyword 零结果时自动切换 hybrid 并说明已切换。
+          const switched = await runTool(harness.tools, "search", {
+            query: "上线",
+            mode: "keyword",
+            limit: 10,
+          })
+          expect(switched).toContain("已自动切换为 hybrid 检索")
+          expect(switched).toContain("requested=keyword（已自动切换）")
+          expect(switched).toContain("（mode=hybrid）")
+
           expect(
             await Bun.file(join(dir, ".opencode", "memory", ".index", "memory.db")).exists(),
           ).toBe(true)

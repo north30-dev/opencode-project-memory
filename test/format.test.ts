@@ -3,11 +3,26 @@ import { formatSearchResults } from "../src/memory/search/format.ts"
 
 describe("formatSearchResults", () => {
   test("无结果时返回明确文案，降级时附加说明", () => {
+    const profile =
+      "运行画像：mode=keyword | degraded=false | model=未启用 | 阈值=不适用 | 索引更新=不适用 | scope=all | 语料范围=MEMORY.md + daily/*.md（仅项目记忆，不含 AGENTS.md/README/源码）"
+    const corpusLine =
+      "仅检索 MEMORY.md + daily/*.md（仅项目记忆，不含 AGENTS.md/README/源码）；未命中不代表 AGENTS.md/README 或代码库中没有相关约定。"
     expect(formatSearchResults({ mode: "keyword", degraded: false, hits: [] })).toBe(
-      "没有找到匹配的记忆。",
+      [
+        profile,
+        "没有找到匹配的记忆。",
+        corpusLine,
+        "可以尝试减少关键词或使用更短的标识符；如已配置 embedding，可改用 semantic/hybrid 模式。",
+      ].join("\n"),
     )
     expect(formatSearchResults({ mode: "keyword", degraded: true, hits: [] })).toBe(
-      "注意：语义/混合检索不可用，已降级为关键词检索。\n没有找到匹配的记忆。",
+      [
+        "注意：语义/混合检索不可用，已降级为关键词检索。",
+        profile.replace("degraded=false", "degraded=true"),
+        "没有找到匹配的记忆。",
+        corpusLine,
+        "可以尝试减少关键词或使用更短的标识符；如已配置 embedding，可改用 semantic/hybrid 模式。",
+      ].join("\n"),
     )
   })
 
@@ -21,6 +36,7 @@ describe("formatSearchResults", () => {
           chunkID: "c1",
           source: "keyword",
           score: 6,
+          match: "exact",
           lines: [12, 15],
           snippet: "## 架构\n使用 deploy 脚本",
           heading: "架构",
@@ -28,8 +44,11 @@ describe("formatSearchResults", () => {
         {
           path: "/repo/.opencode/memory/daily/2026-12-15.md",
           chunkID: "c2",
-          source: "keyword",
-          score: 2,
+          source: "hybrid",
+          score: 0.032787,
+          match: "hybrid",
+          keywordScore: 2,
+          semanticScore: 0.81,
           lines: [4, 4],
           snippet: "- 10:00 — deploy 成功",
           date: "2026-12-15",
@@ -47,13 +66,16 @@ describe("formatSearchResults", () => {
 
     expect(text).toBe(
       [
+        "运行画像：mode=keyword | degraded=false | model=未启用 | 阈值=不适用 | 索引更新=不适用 | scope=all | 语料范围=MEMORY.md + daily/*.md（仅项目记忆，不含 AGENTS.md/README/源码）",
         "找到 3 条结果（mode=keyword）：",
-        "1. /repo/.opencode/memory/MEMORY.md:12-15 [架构]",
+        "【精确命中】",
+        "1. /repo/.opencode/memory/MEMORY.md:12-15 [架构] score=6 match=exact",
         "   ## 架构",
         "   使用 deploy 脚本",
-        "2. /repo/.opencode/memory/daily/2026-12-15.md:4 [2026-12-15]",
+        "【关键词/混合命中】",
+        "2. /repo/.opencode/memory/daily/2026-12-15.md:4 [2026-12-15] score=0.0328 match=hybrid kw=2 sem=0.81",
         "   - 10:00 — deploy 成功",
-        "3. /repo/.opencode/memory/MEMORY.md:20",
+        "3. /repo/.opencode/memory/MEMORY.md:20 score=1 match=keyword",
         "   （无片段）",
       ].join("\n"),
     )
@@ -75,7 +97,31 @@ describe("formatSearchResults", () => {
       ],
     })
     expect(text.startsWith("注意：语义/混合检索不可用")).toBe(true)
-    expect(text).toContain("找到 1 条结果（mode=keyword）：")
+    expect(text).toContain("找到 1 条结果（mode=keyword，degraded=true）：")
+    expect(text).toContain("score=3 match=keyword")
     expect(text).toContain("1. /repo/MEMORY.md:1")
+  })
+})
+
+describe("formatSearchResults 截断提示", () => {
+  test("truncated 时在头部显示总数与截断信息", () => {
+    const text = formatSearchResults({
+      mode: "keyword",
+      degraded: false,
+      total: 120,
+      truncated: true,
+      hits: [
+        {
+          path: "/repo/MEMORY.md",
+          chunkID: "c1",
+          source: "keyword",
+          score: 6,
+          match: "exact",
+          lines: [1, 1],
+          snippet: "deploy",
+        },
+      ],
+    })
+    expect(text).toContain("找到 1 条结果（mode=keyword，共 120 条匹配，已截断至前 1 条）：")
   })
 })

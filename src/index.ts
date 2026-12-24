@@ -210,12 +210,16 @@ const plugin = {
         input: {
           type: "object",
           properties: {
-            query: { type: "string", minLength: 1, description: "搜索关键词，按空白分词" },
+            query: {
+              type: "string",
+              minLength: 1,
+              description: "搜索关键词或自然语言；按空白/标点/驼峰与路径分隔符分词",
+            },
             mode: {
               type: "string",
               enum: ["keyword", "semantic", "hybrid"],
               description:
-                "默认 keyword；semantic/hybrid 需配置 embedding，未配置或不可用时降级为 keyword",
+                "默认自动：配置 embedding 时用 hybrid，否则 keyword；keyword 零结果且配置 embedding 时自动切换 hybrid；semantic/hybrid 未配置或不可用时降级 keyword",
             },
             scope: {
               type: "string",
@@ -239,10 +243,14 @@ const plugin = {
           }
           const query = input.query.trim()
 
-          const mode = input.mode ?? "keyword"
-          if (typeof mode !== "string" || !(SEARCH_MODES as readonly string[]).includes(mode)) {
+          if (
+            input.mode !== undefined &&
+            (typeof input.mode !== "string" ||
+              !(SEARCH_MODES as readonly string[]).includes(input.mode))
+          ) {
             return { content: "错误：mode 无效，应为 keyword、semantic 或 hybrid" }
           }
+          const requestedMode = input.mode as SearchMode | undefined
           const scope = input.scope ?? "all"
           if (typeof scope !== "string" || !(SEARCH_SCOPES as readonly string[]).includes(scope)) {
             return { content: "错误：scope 无效，应为 all、memory 或 daily" }
@@ -252,24 +260,33 @@ const plugin = {
           if (typeof input.limit !== "number" || !Number.isFinite(input.limit) || input.limit < 1) {
             return { content: "错误：limit 必填，且必须是正整数" }
           }
-          const limit = Math.min(Math.floor(input.limit), SEARCH_MAX_LIMIT)
+          const requestedLimit = Math.floor(input.limit)
+          const limit = Math.min(requestedLimit, SEARCH_MAX_LIMIT)
 
           try {
             const paths = await getPaths(ctx, tool.sessionID, pathCache)
             if (!paths) return { content: "错误：无法定位项目记忆目录" }
 
+            const searchDeps = await dynamicSearchDeps(embeddingConfig)
+            // 默认自动选择最可能一次命中的模式：配置 embedding 时优先 hybrid，否则 keyword。
+            const mode: SearchMode =
+              requestedMode ?? (searchDeps.embedding === undefined ? "keyword" : "hybrid")
             const output = await searchMemory(
               paths,
               {
                 query,
-                mode: mode as SearchMode,
+                mode,
                 scope: scope as SearchScope,
                 limit,
               },
-              await dynamicSearchDeps(embeddingConfig),
+              searchDeps,
             )
             log.debug(`memory_search hits=${output.hits.length} degraded=${output.degraded}`)
-            return { content: formatSearchResults(output) }
+            let content = formatSearchResults(output)
+            if (requestedLimit > SEARCH_MAX_LIMIT) {
+              content += `\n注意：limit=${requestedLimit} 超过上限，已截断为 ${SEARCH_MAX_LIMIT}；结果数不代表全库匹配总数。`
+            }
+            return { content }
           } catch (error) {
             log.error(`memory_search 失败：${errorMessage(error)}`)
             return { content: `搜索失败：${errorMessage(error)}` }

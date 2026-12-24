@@ -92,7 +92,7 @@ describe("gui embedding state", () => {
       batchSize: "32",
       timeoutMs: "30000",
       maxRetries: "1",
-      minScore: "0.2",
+      minScore: "",
     })
   })
 
@@ -116,13 +116,13 @@ describe("gui embedding state", () => {
       index: { exists: "yes", chunks: -2 },
       job: { state: "weird" },
     })
+    expect(fallback?.config.minScore).toBeUndefined()
     expect(fallback).toMatchObject({
       config: {
         configured: false,
         source: "disabled",
         apiKeySource: "none",
         batchSize: 32,
-        minScore: 0.2,
         storageAvailable: false,
       },
       index: { exists: false, chunks: 0, matchesConfig: false },

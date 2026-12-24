@@ -167,7 +167,6 @@ TUI 还订阅 `embeddingRequested` 并打开 `project-memory.embedding` 面板�
           "maxRetries": 1,
           "queryPrefix": "",
           "passagePrefix": "",
-          "minScore": 0.2,
         },
       },
     },
@@ -175,17 +174,17 @@ TUI 还订阅 `embeddingRequested` 并打开 `project-memory.embedding` 面板�
 }
 ```
 
-| 字段            | 必填 | 默认    | 说明                                                                                                     |
-| --------------- | ---- | ------- | -------------------------------------------------------------------------------------------------------- |
-| `baseURL`       | 是   | —       | OpenAI 兼容 API 根地址（`http://` 或 `https://`），实际请求 `{baseURL}/embeddings`；支持本地服务。       |
-| `model`         | 是   | —       | embedding 模型名。                                                                                       |
-| `apiKeyEnv`     | 否   | —       | 存放 API key 的环境变量名；不接受在配置里写明文 key；未设置时不发送 `Authorization` 头（本地服务可用）。 |
-| `batchSize`     | 否   | `32`    | 单次 `/embeddings` 请求最大文本条数。                                                                    |
-| `timeoutMs`     | 否   | `30000` | 单次请求超时（毫秒，`AbortController`）。                                                                |
-| `maxRetries`    | 否   | `1`     | 网络错误、超时、HTTP 429/5xx 的重试次数；其他 4xx 不重试。                                               |
-| `queryPrefix`   | 否   | `""`    | 查询文本前缀（如 e5 的 `query: `），参与索引指纹。                                                       |
-| `passagePrefix` | 否   | `""`    | 记忆 chunk 前缀（如 `passage: `），参与索引指纹与 `content_hash`。                                       |
-| `minScore`      | 否   | `0.2`   | `semantic` 最低余弦分数；`hybrid` 只过滤语义候选，关键词命中始终保留；范围 `[-1, 1]`。                   |
+| 字段            | 必填 | 默认    | 说明                                                                                                                                               |
+| --------------- | ---- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `baseURL`       | 是   | —       | OpenAI 兼容 API 根地址（`http://` 或 `https://`），实际请求 `{baseURL}/embeddings`；支持本地服务。                                                 |
+| `model`         | 是   | —       | embedding 模型名。                                                                                                                                 |
+| `apiKeyEnv`     | 否   | —       | 存放 API key 的环境变量名；不接受在配置里写明文 key；未设置时不发送 `Authorization` 头（本地服务可用）。                                           |
+| `batchSize`     | 否   | `32`    | 单次 `/embeddings` 请求最大文本条数。                                                                                                              |
+| `timeoutMs`     | 否   | `30000` | 单次请求超时（毫秒，`AbortController`）。                                                                                                          |
+| `maxRetries`    | 否   | `1`     | 网络错误、超时、HTTP 429/5xx 的重试次数；其他 4xx 不重试。                                                                                         |
+| `queryPrefix`   | 否   | `""`    | 查询文本前缀（如 e5 的 `query: `），参与索引指纹。                                                                                                 |
+| `passagePrefix` | 否   | `""`    | 记忆 chunk 前缀（如 `passage: `），参与索引指纹与 `content_hash`。                                                                                 |
+| `minScore`      | 否   | 自适应  | 可选的固定阈值覆盖值；留空时按候选分数分布确定性自适应（无需按 embedding 模型调参）。`hybrid` 只过滤语义候选，关键词命中始终保留；范围 `[-1, 1]`。 |
 
 工作方式：
 

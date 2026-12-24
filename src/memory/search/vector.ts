@@ -5,7 +5,9 @@
  * 排序：分数降序；同分时较新的 daily 优先，再按路径、起始行号与 chunkID 稳定排序，
  * 与关键词检索保持一致。
  */
-import type { MemoryChunk, SearchHit, SearchProvider } from "./types.ts"
+import { chunkContainsExact } from "./keyword.ts"
+import { resolveAdaptiveThreshold, semanticConfidence } from "./score.ts"
+import type { MemoryChunk, SearchHit, SearchProvider, SearchProfile } from "./types.ts"
 
 const DAILY_DATE_HEADING = /^#\s+\d{4}-\d{2}-\d{2}\s*$/
 
@@ -58,51 +60,96 @@ export function semanticSnippet(chunk: MemoryChunk): string {
     .trim()
 }
 
+/** 语义检索结果与本次实际生效阈值（供工具输出运行画像）。 */
+export interface SemanticSearchResult {
+  readonly hits: SearchHit[]
+  readonly threshold?: number
+  readonly thresholdMode?: SearchProfile["thresholdMode"]
+}
+
 /**
- * 在给定 chunks 中按查询向量做全量线性扫描，返回 score >= minScore 的命中。
- * 缺少向量或维度不一致的 chunk 不参与打分；limit 未提供时返回全部。
+ * 在给定 chunks 中做余弦全量扫描并返回命中及实际阈值。
+ * - `minScoreOverride` 显式提供时按固定阈值过滤；
+ * - 省略时由全部候选分数分布计算自适应阈值（不随模型手工调参）；
+ * - 精确包含查询串的 chunk 直通阈值并优先排序；
+ * - 对外 `score` 统一校准到 [0, 1]，原始余弦保留在 `semanticScore`。
  */
-export function semanticSearch(
+export function semanticSearchWithMeta(
   chunks: readonly MemoryChunk[],
   queryVector: Float32Array,
   vectors: ReadonlyMap<string, Float32Array>,
-  minScore: number,
+  minScoreOverride?: number,
   limit?: number,
-): SearchHit[] {
-  if (limit !== undefined && limit <= 0) return []
+  exactQuery?: string,
+): SemanticSearchResult {
+  if (limit !== undefined && limit <= 0) return { hits: [] }
 
-  const scored: Array<{ chunk: MemoryChunk; score: number }> = []
+  const candidates: Array<{ chunk: MemoryChunk; score: number; exact: boolean }> = []
   for (const chunk of chunks) {
     const vector = vectors.get(chunk.id)
     if (!vector || vector.length !== queryVector.length) continue
     const score = dotProduct(queryVector, vector)
-    if (score < minScore) continue
-    scored.push({ chunk, score })
+    const exact = exactQuery !== undefined && chunkContainsExact(chunk, exactQuery)
+    candidates.push({ chunk, score, exact })
   }
 
+  const thresholdMode = minScoreOverride === undefined ? "adaptive" : "fixed"
+  const threshold =
+    minScoreOverride === undefined
+      ? resolveAdaptiveThreshold(candidates.map((item) => item.score))
+      : minScoreOverride
+
+  const scored = candidates.filter((item) => {
+    if (item.exact) return true
+    if (threshold === undefined) return true
+    return item.score >= threshold
+  })
+
   scored.sort((a, b) => {
+    if (a.exact !== b.exact) return a.exact ? -1 : 1
     if (b.score !== a.score) return b.score - a.score
     return compareChunkOrder(a.chunk, b.chunk)
   })
 
   const selected = limit === undefined ? scored : scored.slice(0, limit)
-  return selected.map(({ chunk, score }) => ({
+  const hits = selected.map(({ chunk, score, exact }) => ({
     path: chunk.path,
     chunkID: chunk.id,
     source: "semantic" as const,
-    score,
+    score: semanticConfidence(score, exact),
+    match: exact ? ("exact" as const) : ("semantic" as const),
+    tier: exact ? ("exact" as const) : ("semantic" as const),
+    semanticScore: score,
     lines: chunk.lines,
     snippet: semanticSnippet(chunk),
     ...(chunk.heading === undefined ? {} : { heading: chunk.heading }),
     ...(chunk.date === undefined ? {} : { date: chunk.date }),
   }))
+  return {
+    hits,
+    ...(threshold === undefined ? {} : { threshold }),
+    ...(thresholdMode === undefined ? {} : { thresholdMode }),
+  }
+}
+
+/** 语义检索简写：只返回命中列表（测试与 provider 复用）。 */
+export function semanticSearch(
+  chunks: readonly MemoryChunk[],
+  queryVector: Float32Array,
+  vectors: ReadonlyMap<string, Float32Array>,
+  minScore?: number,
+  limit?: number,
+  exactQuery?: string,
+): SearchHit[] {
+  return semanticSearchWithMeta(chunks, queryVector, vectors, minScore, limit, exactQuery).hits
 }
 
 /** SemanticProvider 的依赖：按需把查询文本转为归一化向量，并访问当前 chunk 向量表。 */
 export interface VectorProviderOptions {
   readonly embedQuery: (query: string) => Promise<Float32Array>
   readonly vectors: ReadonlyMap<string, Float32Array>
-  readonly minScore: number
+  /** 可选固定阈值；省略时使用自适应阈值。 */
+  readonly minScore?: number
 }
 
 /** 符合 SearchProvider 接口的语义检索器（每次 search 调用时按查询文本取向量）。 */
@@ -111,7 +158,7 @@ export function createVectorProvider(options: VectorProviderOptions): SearchProv
     id: "semantic",
     async search(chunks, query, limit) {
       const queryVector = await options.embedQuery(query)
-      return semanticSearch(chunks, queryVector, options.vectors, options.minScore, limit)
+      return semanticSearch(chunks, queryVector, options.vectors, options.minScore, limit, query)
     },
   }
 }

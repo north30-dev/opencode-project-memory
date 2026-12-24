@@ -140,7 +140,6 @@ describe("embedding RPC 方法", () => {
         apiKeySource: "none",
         storageAvailable: true,
         batchSize: 32,
-        minScore: 0.2,
       })
       expect(status.index).toMatchObject({ exists: false, chunks: 0, matchesConfig: false })
       expect(status.job).toEqual({ state: "idle", processed: 0, total: 0 })

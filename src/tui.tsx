@@ -509,7 +509,7 @@ export default Plugin.define({
       if (field === "batchSize") return "32"
       if (field === "timeoutMs") return "30000"
       if (field === "maxRetries") return "1"
-      if (field === "minScore") return "0.2"
+      if (field === "minScore") return "留空自动（自适应阈值）"
       return ""
     }
 

@@ -13,7 +13,6 @@ import { errorMessage, log } from "../../log.ts"
 import {
   DEFAULT_BATCH_SIZE,
   DEFAULT_MAX_RETRIES,
-  DEFAULT_MIN_SCORE,
   DEFAULT_TIMEOUT_MS,
   resolveMinScore,
   resolvePositiveNumber,
@@ -35,7 +34,8 @@ export const EMBEDDING_CONFIG_VERSION = 1
 export interface EmbeddingRuntimeConfig extends EmbeddingProviderConfig {
   readonly queryPrefix: string
   readonly passagePrefix: string
-  readonly minScore: number
+  /** 可选覆盖值；省略时语义检索使用自适应阈值。 */
+  readonly minScore?: number
 }
 
 /** 生效配置来源：storage 运行时配置、opencode.jsonc options 兜底或未配置。 */
@@ -144,6 +144,7 @@ export function parseStoredEmbeddingConfig(raw: unknown): EmbeddingRuntimeConfig
 
   const apiKey = optionalApiKey(raw.apiKey)
   const apiKeyEnv = optionalTrimmed(raw.apiKeyEnv)
+  const minScore = resolveMinScore(raw.minScore)
   return {
     baseURL,
     model,
@@ -154,7 +155,7 @@ export function parseStoredEmbeddingConfig(raw: unknown): EmbeddingRuntimeConfig
     maxRetries: resolvePositiveNumber(raw.maxRetries, DEFAULT_MAX_RETRIES, true),
     queryPrefix: typeof raw.queryPrefix === "string" ? raw.queryPrefix : "",
     passagePrefix: typeof raw.passagePrefix === "string" ? raw.passagePrefix : "",
-    minScore: resolveMinScore(raw.minScore),
+    ...(minScore === undefined ? {} : { minScore }),
   }
 }
 
@@ -216,6 +217,7 @@ export function normalizeEmbeddingConfigInput(
   const typedKey = optionalApiKey(rawConfig.apiKey)
   const apiKey = clearApiKey ? undefined : (typedKey ?? existingApiKey)
   const apiKeyEnv = optionalTrimmed(rawConfig.apiKeyEnv)
+  const minScore = resolveMinScore(rawConfig.minScore)
 
   return {
     ok: true,
@@ -229,7 +231,7 @@ export function normalizeEmbeddingConfigInput(
       maxRetries: resolvePositiveNumber(rawConfig.maxRetries, DEFAULT_MAX_RETRIES, true),
       queryPrefix: typeof rawConfig.queryPrefix === "string" ? rawConfig.queryPrefix : "",
       passagePrefix: typeof rawConfig.passagePrefix === "string" ? rawConfig.passagePrefix : "",
-      minScore: resolveMinScore(rawConfig.minScore),
+      ...(minScore === undefined ? {} : { minScore }),
     },
   }
 }
@@ -411,5 +413,4 @@ export const DEFAULT_RUNTIME_EMBEDDING = {
   maxRetries: DEFAULT_MAX_RETRIES,
   queryPrefix: "",
   passagePrefix: "",
-  minScore: DEFAULT_MIN_SCORE,
 } as const

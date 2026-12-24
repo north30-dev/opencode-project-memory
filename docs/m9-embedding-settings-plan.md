@@ -83,7 +83,7 @@
   "maxRetries": 1,
   "queryPrefix": "",
   "passagePrefix": "",
-  "minScore": 0.2
+  "minScore": 0.4
 }
 ```
 
@@ -101,7 +101,7 @@
 | `maxRetries` | 否 | `1` | 正整数；非法/`<=0` 回落默认 |
 | `queryPrefix` | 否 | `""` | 非字符串回落 `""` |
 | `passagePrefix` | 否 | `""` | 非字符串回落 `""` |
-| `minScore` | 否 | `0.2` | 非有限数回落默认；限制在 `[-1, 1]` |
+| `minScore` | 否 | 自适应 | 可选覆盖值；非数字/非有限数视为未设置；限制在 `[-1, 1]` |
 
 - `apiKey` 与 `apiKeyEnv` 都可为空（本地无鉴权服务可用）；两者都存在时 `apiKey` 优先。
 - 解析必须保持纯函数、可单测；非法存储配置记录不含密钥的 warn 并回退到 `ctx.options.embedding`。

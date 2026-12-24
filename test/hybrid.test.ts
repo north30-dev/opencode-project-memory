@@ -41,9 +41,11 @@ describe("rrfFuse", () => {
     const expectedA = 1 / (RRF_K + 1)
     const expectedB = 1 / (RRF_K + 2) + 1 / (RRF_K + 1)
     const expectedC = 1 / (RRF_K + 2)
-    expect(result.find((item) => item.chunkID === "a")?.score).toBeCloseTo(expectedA)
-    expect(result.find((item) => item.chunkID === "b")?.score).toBeCloseTo(expectedB)
-    expect(result.find((item) => item.chunkID === "c")?.score).toBeCloseTo(expectedC)
+    expect(result.find((item) => item.chunkID === "a")?.rrfScore).toBeCloseTo(expectedA)
+    expect(result.find((item) => item.chunkID === "b")?.rrfScore).toBeCloseTo(expectedB)
+    expect(result.find((item) => item.chunkID === "c")?.rrfScore).toBeCloseTo(expectedC)
+    expect(result.every((item) => item.score >= 0 && item.score <= 1)).toBe(true)
+    expect(result[0]?.score).toBeGreaterThan(result[1]?.score ?? 0)
   })
 
   test("只出现一侧的结果保留；source=hybrid；snippet 优先关键词", () => {
@@ -63,7 +65,8 @@ describe("rrfFuse", () => {
     const result = rrfFuse([hit("a")], [hit("a", { source: "semantic" })], chunks)
     expect(result).toHaveLength(1)
     expect(result[0]?.chunkID).toBe("a")
-    expect(result[0]?.score).toBeCloseTo(2 / (RRF_K + 1))
+    expect(result[0]?.rrfScore).toBeCloseTo(2 / (RRF_K + 1))
+    expect(result[0]?.score).toBeCloseTo(0.9 * (1 - Math.exp(-(2 / (RRF_K + 1)) * 40)), 2)
     expect(rrfFuse([], [], chunks)).toEqual([])
   })
 
@@ -78,7 +81,10 @@ describe("rrfFuse", () => {
       [hit("new", { date: "2026-12-16", source: "semantic" })],
       dailyChunks,
     )
-    expect(result.map((item) => item.chunkID)).toEqual(["new", "old", "mem"])
+    expect(result.map((item) => item.chunkID).sort()).toEqual(["mem", "new", "old"])
+    // 分层排序：关键词侧（keyword）排在仅语义侧（semantic）之前。
+    expect(result[0]?.tier).toBe("keyword")
+    expect(result.at(-1)?.tier).toBe("semantic")
   })
 
   test("limit 截断；limit<=0 返回空", () => {
@@ -110,5 +116,39 @@ describe("createHybridProvider", () => {
     expect(hits.map((item) => item.chunkID).sort()).toEqual(["kw", "sem"])
     expect(hits.every((item) => item.source === "hybrid")).toBe(true)
     expect(hits.find((item) => item.chunkID === "kw")?.snippet).toContain("git")
+  })
+})
+
+describe("rrfFuse 匹配依据与精确优先", () => {
+  test("保留两侧分数与 match 依据，精确命中优先于更高 RRF 分", () => {
+    const chunks = [chunk("a"), chunk("exact")]
+    const keyword = [
+      hit("a", { keywordScore: 3, match: "keyword" }),
+      hit("exact", { keywordScore: 1, match: "exact" }),
+    ]
+    const semantic = [
+      hit("a", { source: "semantic", semanticScore: 0.9, match: "semantic" }),
+      hit("exact", { source: "semantic", semanticScore: 0.4, match: "exact" }),
+    ]
+    const result = rrfFuse(keyword, semantic, chunks)
+    expect(result[0]?.chunkID).toBe("exact")
+    expect(result[0]?.match).toBe("exact")
+    expect(result[0]?.keywordScore).toBe(1)
+    expect(result[0]?.semanticScore).toBe(0.4)
+    expect(result[1]?.match).toBe("hybrid")
+    expect(result[1]?.keywordScore).toBe(3)
+    expect(result[1]?.semanticScore).toBe(0.9)
+  })
+
+  test("只有关键词一侧命中时 match=keyword，只有语义一侧时 match=semantic", () => {
+    const chunks = [chunk("kw"), chunk("sem")]
+    const kwOnly = rrfFuse([hit("kw", { match: "keyword" })], [], chunks)
+    expect(kwOnly[0]?.match).toBe("keyword")
+    const semOnly = rrfFuse(
+      [],
+      [hit("sem", { source: "semantic", match: "semantic", semanticScore: 0.8 })],
+      chunks,
+    )
+    expect(semOnly[0]?.match).toBe("semantic")
   })
 })

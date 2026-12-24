@@ -44,7 +44,6 @@ describe("parseEmbeddingOptions", () => {
       maxRetries: 1,
       queryPrefix: "",
       passagePrefix: "",
-      minScore: 0.2,
     })
   })
 
@@ -110,7 +109,7 @@ describe("parseEmbeddingOptions", () => {
 
     expect(parseEmbeddingOptions({ ...VALID_EMBEDDING, minScore: 0.5 })?.minScore).toBe(0.5)
     expect(parseEmbeddingOptions({ ...VALID_EMBEDDING, minScore: 0 })?.minScore).toBe(0)
-    expect(parseEmbeddingOptions({ ...VALID_EMBEDDING, minScore: "0.5" })?.minScore).toBe(0.2)
+    expect(parseEmbeddingOptions({ ...VALID_EMBEDDING, minScore: "0.5" })?.minScore).toBeUndefined()
     expect(parseEmbeddingOptions({ ...VALID_EMBEDDING, batchSize: 0.5 })?.batchSize).toBe(32)
   })
 

@@ -167,7 +167,6 @@ Keyword search is always local and enabled by default. Semantic and hybrid searc
           "maxRetries": 1,
           "queryPrefix": "",
           "passagePrefix": "",
-          "minScore": 0.2,
         },
       },
     },
@@ -175,17 +174,17 @@ Keyword search is always local and enabled by default. Semantic and hybrid searc
 }
 ```
 
-| Field           | Required | Default | Description                                                                                                                                     |
-| --------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `baseURL`       | yes      | —       | OpenAI-compatible API root (`http://` or `https://`); the plugin calls `{baseURL}/embeddings`. Local services are supported.                    |
-| `model`         | yes      | —       | Embedding model name.                                                                                                                           |
-| `apiKeyEnv`     | no       | —       | Name of the environment variable holding the API key. Plain-text keys are not accepted in config; without it no `Authorization` header is sent. |
-| `batchSize`     | no       | `32`    | Maximum number of texts per `/embeddings` request.                                                                                              |
-| `timeoutMs`     | no       | `30000` | Per-request timeout in milliseconds (`AbortController`).                                                                                        |
-| `maxRetries`    | no       | `1`     | Retries for network errors, timeouts, HTTP 429, and 5xx. Other 4xx responses are not retried.                                                   |
-| `queryPrefix`   | no       | `""`    | Prefix added to queries (for example `query: ` for e5 models). Part of the index fingerprint.                                                   |
-| `passagePrefix` | no       | `""`    | Prefix added to memory chunks (for example `passage: `). Part of the index fingerprint and content hash.                                        |
-| `minScore`      | no       | `0.2`   | Minimum cosine score for `semantic`; in `hybrid` it filters only semantic candidates while keyword hits are always kept. Range `[-1, 1]`.       |
+| Field           | Required | Default  | Description                                                                                                                                                                                                                                                        |
+| --------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `baseURL`       | yes      | —        | OpenAI-compatible API root (`http://` or `https://`); the plugin calls `{baseURL}/embeddings`. Local services are supported.                                                                                                                                       |
+| `model`         | yes      | —        | Embedding model name.                                                                                                                                                                                                                                              |
+| `apiKeyEnv`     | no       | —        | Name of the environment variable holding the API key. Plain-text keys are not accepted in config; without it no `Authorization` header is sent.                                                                                                                    |
+| `batchSize`     | no       | `32`     | Maximum number of texts per `/embeddings` request.                                                                                                                                                                                                                 |
+| `timeoutMs`     | no       | `30000`  | Per-request timeout in milliseconds (`AbortController`).                                                                                                                                                                                                           |
+| `maxRetries`    | no       | `1`      | Retries for network errors, timeouts, HTTP 429, and 5xx. Other 4xx responses are not retried.                                                                                                                                                                      |
+| `queryPrefix`   | no       | `""`     | Prefix added to queries (for example `query: ` for e5 models). Part of the index fingerprint.                                                                                                                                                                      |
+| `passagePrefix` | no       | `""`     | Prefix added to memory chunks (for example `passage: `). Part of the index fingerprint and content hash.                                                                                                                                                           |
+| `minScore`      | no       | adaptive | Optional fixed override for the semantic threshold; when omitted, a deterministic threshold adapts to the candidate score distribution (no per-model tuning). In `hybrid` it filters only semantic candidates while keyword hits are always kept. Range `[-1, 1]`. |
 
 How it works:
 

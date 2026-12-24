@@ -75,6 +75,50 @@ describe("keywordSearch", () => {
   test("MEMORY.md 的标题行不重复计入正文权重", () => {
     const chunks = chunkMemory("/repo/MEMORY.md", "## deploy\n其它\n")[0]
     if (!chunks) throw new Error("分块失败")
-    expect(keywordSearch([chunks], "deploy")[0]?.score).toBe(3)
+    const hit = keywordSearch([chunks], "deploy")[0]
+    expect(hit?.keywordScore).toBe(3)
+    expect(hit?.score).toBeCloseTo(0.9875)
+    expect(hit?.tier).toBe("exact")
+  })
+})
+
+describe("keywordSearch 分词与精确优先", () => {
+  test("中文/英文标点分隔多个词也能命中", () => {
+    const chunks = [
+      memoryChunk("前端", "BOM 字符处理"),
+      memoryChunk("检测", "闭环检测逻辑"),
+      memoryChunk("错误码", "11106 表示超时"),
+    ]
+    const hits = keywordSearch(chunks, "BOM,闭环检测,错误码")
+    expect(hits.map((hit) => hit.heading).sort()).toEqual(["前端", "检测", "错误码"])
+  })
+
+  test("驼峰与路径/包名按分隔符切词，同时保留完整标识符", () => {
+    const chunks = [
+      memoryChunk("初始化", "AdminInitializer.java 负责启动"),
+      memoryChunk("依赖", "包 @north30-dev/opencode-project-memory"),
+    ]
+    expect(keywordSearch(chunks, "AdminInitializer.java")).toHaveLength(1)
+    expect(keywordSearch(chunks, "initializer")).toHaveLength(1)
+    expect(keywordSearch(chunks, "@north30-dev/opencode-project-memory")).toHaveLength(1)
+  })
+
+  test("纯标点、emoji 与常见停用词不命中全库", () => {
+    const chunks = [memoryChunk("一", "，the 的 内容"), memoryChunk("二", "其它")]
+    expect(keywordSearch(chunks, "，")).toEqual([])
+    expect(keywordSearch(chunks, "🔍")).toEqual([])
+    expect(keywordSearch(chunks, "的")).toEqual([])
+  })
+
+  test("完整查询精确命中排在最前并标记 match=exact", () => {
+    const chunks = [
+      memoryChunk("其它", "错误码 11106，然后超时 11106，再提 11106"),
+      memoryChunk("精确", "11106 超时"),
+    ]
+    const hits = keywordSearch(chunks, "11106 超时")
+    expect(hits[0]?.heading).toBe("精确")
+    expect(hits[0]?.match).toBe("exact")
+    expect(hits[0]?.keywordScore).toBe(4)
+    expect(hits[1]?.match).toBe("keyword")
   })
 })

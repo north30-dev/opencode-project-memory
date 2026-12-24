@@ -6,6 +6,19 @@
 
 ### Added
 
+- 检索反馈第二轮改进（自适应阈值、默认模式、可读分数、分层与运行画像）：
+  - 自适应阈值：`minScore` 改为可选覆盖值，未配置时按候选分数分布确定性计算阈值（`src/memory/search/score.ts`），低分区平坦噪声返回空、明显离群的高相关结果保留；同一输入重复搜索阈值/结果/分数稳定；GUI/TUI 表单默认留空表示自适应，占位文案改为可选覆盖。
+  - 默认模式与自动回退：`memory_search` / RPC `search` 未传 `mode` 时配置 embedding 优先 `hybrid`，否则 `keyword`；显式 `keyword` 零结果且配置 embedding 时自动切换 hybrid，输出 `requestedMode="keyword"`、`autoSwitched=true` 与「已自动切换」提示。
+  - 统一分数：对外 `score` 统一校准到 0-1 且排序靠前分数更高（keyword `raw/(raw+1)`、semantic 裁剪余弦、hybrid RRF 单调指数映射；exact 抬升至 0.95-1），原始分保留在 `keywordScore`/`semanticScore`/`rrfScore`。
+  - 分层展示：命中带 `tier`（exact/keyword/semantic），hybrid 按 exact→keyword/hybrid→semantic 分层排序，格式化时分层分组（多分层时输出分组标题）。
+  - 运行画像与语料边界：输出新增 `profile`（模型名、实际阈值及来源、degraded、索引更新时间与 chunks、scope），格式化层输出一行运行画像，并明确语料范围仅 `MEMORY.md + daily/*.md`（不含 AGENTS.md/README/源码）；无结果文案同步说明边界。
+
+- 检索反馈改进（AI `memory_search` 可用性）：
+  - 工具结果展示每条命中的 `score` 与匹配依据 `match`（`exact`/`keyword`/`semantic`/`hybrid`），hybrid 额外展示 `kw`/`sem` 两侧原始分；降级时结果头标记 `degraded=true`；`limit` 被上限截断或命中被截断时明确提示截断前总数；无结果时提示减少关键词或改用 semantic/hybrid。
+  - 关键词分词支持空白/中英文标点/驼峰/路径与包名分隔符，并保留完整标识符片段；过滤纯标点、emoji 与常见停用词；中文逗号分隔的多词查询不再返回 0 条。
+  - 精确命中的完整查询串（错误码/日期/文件名/包名等）在 keyword/semantic/hybrid 中优先直通（`match="exact"`，semantic 不受 `minScore` 限制），hybrid 保留两侧分数；默认 `minScore` 从 0.2 提高到 0.35，减少无关查询噪声。
+  - `MEMORY.md` 在 `##` 段落内继续按 `###` 子标题、列表条目与段落细分为更小分块（保留所属 `##` 标题上下文与实际行号），分块版本升为 2，旧向量索引自动重建；`SearchOutput` 支持可选的 `total`/`truncated`，RPC schema 同步增加可选命中字段。
+
 - 全局向量配置与手动索引管理（M9）：
   - 新增 `src/memory/search/embedding-config.ts`：全局运行时 embedding 配置存于宿主 `ctx.storage`（key `embedding.config`，优先级 storage > `options.embedding` > 禁用，模块级缓存保存/清除后立即生效）；`apiKey` 留空保留已有 key、`clearApiKey` 清除、`apiKeyConfigured`/`apiKeySource` 不泄露 key；非法配置/读取失败回退 options 并记不含密钥的 warn。
   - 新增 `src/memory/search/index-status.ts`：只读索引状态检查（不创建 `.index/`、不修改/重命名文件，损坏返回 `corrupt:true`，按指纹 + 合法 dim 判断 `matchesConfig`）。

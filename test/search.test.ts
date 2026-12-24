@@ -129,7 +129,8 @@ describe("searchMemory", () => {
       await writeFile(paths.memoryFile, "# 项目记忆\n\n## 约定\ndeploy\n", "utf8")
 
       const output = await searchMemory(paths, { query: "deploy", scope: "daily" })
-      expect(output).toEqual({ mode: "keyword", degraded: false, hits: [] })
+      expect(output).toMatchObject({ mode: "keyword", degraded: false, hits: [] })
+      expect(output.profile).toMatchObject({ scope: "daily" })
     })
   })
 
@@ -203,7 +204,10 @@ describe("searchMemory 向量检索集成", () => {
       expect(output.mode).toBe("semantic")
       expect(output.degraded).toBe(false)
       expect(output.hits.map((hit) => hit.source)).toEqual(["semantic", "semantic"])
-      expect(output.hits.every((hit) => hit.score >= EMBEDDING.minScore)).toBe(true)
+      expect(output.hits.every((hit) => hit.score >= 0 && hit.score <= 1)).toBe(true)
+      expect(
+        output.hits.every((hit) => (hit.semanticScore ?? 0) >= (EMBEDDING.minScore ?? 0)),
+      ).toBe(true)
       // 同分 tie-break：daily 优先于 MEMORY.md。
       expect(output.hits[0]?.date).toBe("2026-12-15")
       expect(output.hits[1]?.heading).toBe("架构")
@@ -353,6 +357,83 @@ describe("searchMemory 向量检索集成", () => {
       expect(chunkCalls.length).toBe(chunkCallsBefore + 1)
       expect(chunkCalls.at(-1)).toHaveLength(1)
       expect(chunkCalls.at(-1)?.[0]).toContain("新发布")
+    })
+  })
+})
+
+describe("searchMemory 截断信息", () => {
+  test("带 limit 时返回截断前总数与 truncated 标记", async () => {
+    await withTempDir(async (dir) => {
+      await seedMemory(dir)
+      const paths = memoryPathsForRoot(dir)
+      const all = await searchMemory(paths, { query: "deploy" })
+      expect(all.total).toBeUndefined()
+      expect(all.truncated).toBeUndefined()
+
+      const limited = await searchMemory(paths, { query: "deploy", limit: 1 })
+      expect(limited.hits).toHaveLength(1)
+      expect(limited.total).toBe(2)
+      expect(limited.truncated).toBe(true)
+    })
+  })
+})
+
+describe("searchMemory 自适应阈值、自动切换与运行画像", () => {
+  test("keyword 零结果且配置 embedding 时自动切换 hybrid 并标记 autoSwitched", async () => {
+    await withTempDir(async (dir) => {
+      await seedMemory(dir)
+      const paths = memoryPathsForRoot(dir)
+      const provider = createFakeProvider(keywordEmbedding)
+      const output = await searchMemory(
+        paths,
+        { query: "上线" },
+        { embedding: { ...EMBEDDING, minScore: undefined }, embeddingProvider: provider },
+      )
+      expect(output.mode).toBe("hybrid")
+      expect(output.autoSwitched).toBe(true)
+      expect(output.requestedMode).toBe("keyword")
+      expect(output.degraded).toBe(false)
+      expect(output.hits.length).toBeGreaterThan(0)
+      expect(output.profile).toMatchObject({ scope: "all", model: "fake-model" })
+      expect(output.profile?.threshold).toBeDefined()
+      expect(output.profile?.thresholdMode).toBe("adaptive")
+      expect(output.profile?.indexedChunks).toBeGreaterThan(0)
+    })
+  })
+
+  test("显式 keyword 有结果时不触发自动切换，也不调用 embedding", async () => {
+    await withTempDir(async (dir) => {
+      await seedMemory(dir)
+      const paths = memoryPathsForRoot(dir)
+      const provider = createFakeProvider(() => {
+        throw new Error("不应调用")
+      })
+      const output = await searchMemory(
+        paths,
+        { query: "deploy", mode: "keyword" },
+        { embedding: { ...EMBEDDING, minScore: undefined }, embeddingProvider: provider },
+      )
+      expect(output.mode).toBe("keyword")
+      expect(output.autoSwitched).toBeUndefined()
+      expect(provider.calls).toHaveLength(0)
+    })
+  })
+
+  test("默认阈值自适应且同输入重复检索结果稳定", async () => {
+    await withTempDir(async (dir) => {
+      await seedMemory(dir)
+      const paths = memoryPathsForRoot(dir)
+      const deps = {
+        embedding: { ...EMBEDDING, minScore: undefined },
+        embeddingProvider: createFakeProvider(keywordEmbedding),
+      }
+      const first = await searchMemory(paths, { query: "上线", mode: "semantic" }, deps)
+      const second = await searchMemory(paths, { query: "上线", mode: "semantic" }, deps)
+      expect(first.profile?.thresholdMode).toBe("adaptive")
+      expect(second.profile?.threshold).toBe(first.profile?.threshold)
+      expect(second.hits.map((hit) => [hit.chunkID, hit.score])).toEqual(
+        first.hits.map((hit) => [hit.chunkID, hit.score]),
+      )
     })
   })
 })

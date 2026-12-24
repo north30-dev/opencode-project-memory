@@ -18,7 +18,6 @@ import { chunkDaily } from "./memory/search/chunk.ts"
 import {
   DEFAULT_BATCH_SIZE,
   DEFAULT_MAX_RETRIES,
-  DEFAULT_MIN_SCORE,
   DEFAULT_TIMEOUT_MS,
   resolveMinScore,
   resolvePositiveNumber,
@@ -107,7 +106,7 @@ export interface EmbeddingStatusConfig {
   readonly maxRetries: number
   readonly queryPrefix: string
   readonly passagePrefix: string
-  readonly minScore: number
+  readonly minScore?: number
   readonly storageAvailable: boolean
 }
 
@@ -197,7 +196,6 @@ const embeddingStatusSchema = {
         "maxRetries",
         "queryPrefix",
         "passagePrefix",
-        "minScore",
         "storageAvailable",
       ],
     },
@@ -303,6 +301,8 @@ export const MemoryRpc = Rpc.define({
         properties: {
           mode: { type: "string", enum: MODES },
           degraded: { type: "boolean" },
+          total: { type: "number" },
+          truncated: { type: "boolean" },
           hits: {
             type: "array",
             items: {
@@ -312,6 +312,9 @@ export const MemoryRpc = Rpc.define({
                 chunkID: { type: "string" },
                 source: { type: "string", enum: MODES },
                 score: { type: "number" },
+                match: { type: "string", enum: ["exact", "keyword", "semantic", "hybrid"] },
+                keywordScore: { type: "number" },
+                semanticScore: { type: "number" },
                 lines: { type: "array", items: { type: "number" } },
                 snippet: { type: "string" },
                 heading: { type: "string" },
@@ -536,7 +539,7 @@ async function buildEmbeddingStatus(
       maxRetries: config?.maxRetries ?? DEFAULT_MAX_RETRIES,
       queryPrefix: config?.queryPrefix ?? "",
       passagePrefix: config?.passagePrefix ?? "",
-      minScore: config?.minScore ?? DEFAULT_MIN_SCORE,
+      ...(config?.minScore === undefined ? {} : { minScore: config.minScore }),
       storageAvailable: deps.resolver?.isStorageAvailable() ?? false,
     },
     index,
@@ -635,10 +638,9 @@ function buildTestEmbeddingConfig(
         typeof raw.queryPrefix === "string" ? raw.queryPrefix : (existing?.queryPrefix ?? ""),
       passagePrefix:
         typeof raw.passagePrefix === "string" ? raw.passagePrefix : (existing?.passagePrefix ?? ""),
-      minScore:
-        raw.minScore !== undefined
-          ? resolveMinScore(raw.minScore)
-          : (existing?.minScore ?? DEFAULT_MIN_SCORE),
+      ...(resolveMinScore(raw.minScore ?? existing?.minScore) === undefined
+        ? {}
+        : { minScore: resolveMinScore(raw.minScore ?? existing?.minScore) as number }),
     },
   }
 }
@@ -737,7 +739,6 @@ export async function registerMemoryRpc(
       if (rawMode === "invalid") {
         return context.error("invalid_input", "mode 无效", { field: "mode" })
       }
-      const mode = rawMode ?? "keyword"
       const rawScope = readEnumField(rawInput, "scope", SCOPES)
       if (rawScope === "invalid") {
         return context.error("invalid_input", "scope 无效", { field: "scope" })
@@ -760,9 +761,15 @@ export async function registerMemoryRpc(
             ? {}
             : { embeddingProvider: deps.embeddingProvider }),
         }
-        const output = await searchMemory(paths, { query, mode, scope }, searchDeps)
+        // 未指定 mode 时：配置 embedding 用 hybrid，否则 keyword。
+        const mode = rawMode ?? (effective.config === undefined ? "keyword" : "hybrid")
+        const output = await searchMemory(
+          paths,
+          { query, mode, scope, ...(rawMode === undefined ? {} : {}) },
+          searchDeps,
+        )
         log.debug(
-          `rpc search session=${sessionID} mode=${mode} scope=${scope} hits=${output.hits.length}`,
+          `rpc search session=${sessionID} mode=${output.mode} scope=${scope} hits=${output.hits.length}`,
         )
         return output
       } catch (error) {

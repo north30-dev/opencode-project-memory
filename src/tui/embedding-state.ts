@@ -59,7 +59,7 @@ export interface TuiEmbeddingConfigStatus {
   readonly maxRetries: number
   readonly queryPrefix: string
   readonly passagePrefix: string
-  readonly minScore: number
+  readonly minScore?: number
   readonly storageAvailable: boolean
 }
 
@@ -165,7 +165,7 @@ const EMPTY_FORM: TuiEmbeddingForm = {
   maxRetries: "1",
   queryPrefix: "",
   passagePrefix: "",
-  minScore: "0.2",
+  minScore: "",
 }
 
 /** 初始状态：尚未收到事件。 */
@@ -241,7 +241,9 @@ export function normalizeTuiEmbeddingStatus(raw: unknown): TuiEmbeddingStatus | 
       maxRetries: finiteNumber(config.maxRetries, 1),
       queryPrefix: typeof config.queryPrefix === "string" ? config.queryPrefix : "",
       passagePrefix: typeof config.passagePrefix === "string" ? config.passagePrefix : "",
-      minScore: finiteNumber(config.minScore, 0.2),
+      ...(optionalNumber(config.minScore) === undefined
+        ? {}
+        : { minScore: optionalNumber(config.minScore) as number }),
       storageAvailable: config.storageAvailable === true,
     },
     index: {
@@ -320,7 +322,7 @@ export function formFromTuiEmbeddingStatus(status: TuiEmbeddingStatus): TuiEmbed
     maxRetries: String(config.maxRetries),
     queryPrefix: config.queryPrefix,
     passagePrefix: config.passagePrefix,
-    minScore: String(config.minScore),
+    minScore: config.minScore === undefined ? "" : String(config.minScore),
   }
 }
 

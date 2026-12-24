@@ -2,7 +2,7 @@
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | v1.6 |
+| 文档版本 | v1.8 |
 | 日期 | 2026-12-24 |
 | 状态 | 0.1.0 已实现；0.2.0（Desktop GUI + TUI 面板 + 关键词检索 + M8 向量检索 + M9 全局向量配置与手动重建索引）已实现并通过自动化测试与本地 mock 验证，待用户验收后统一发布 |
 | 目标版本 | 0.2.0（GUI + TUI + 关键词检索 + 向量检索） |
@@ -578,6 +578,11 @@ export interface SearchHit {
   readonly chunkID: string
   readonly source: "keyword" | "semantic" | "hybrid"
   readonly score: number
+  readonly match?: "exact" | "keyword" | "semantic" | "hybrid"
+  readonly tier?: "exact" | "keyword" | "semantic"
+  readonly keywordScore?: number
+  readonly semanticScore?: number
+  readonly rrfScore?: number
   readonly lines: readonly [number, number]
   readonly snippet: string
   readonly heading?: string
@@ -600,16 +605,16 @@ export interface EmbeddingProvider {
 
 | 来源 | 分块 | 保留字段 |
 |---|---|---|
-| `MEMORY.md` | 每个 `## ` 段落一块（含标题行） | `heading`、行号范围 |
+| `MEMORY.md` | 先按 `## ` 定位，再在段落内按 `###` 子标题、列表条目与段落细分为更小的块（text 保留所属 `##`/子标题上下文，行号只覆盖实际正文行） | `heading`（`## 标题 / 子标题`）、行号范围 |
 | `daily/*.md` | 每条 `- ` 列表条目一块（新格式 `- HH:MM — content`，兼容旧日志里无时间戳的 `- content`） | `date`、行号范围 |
 
 关键词实现：
 
-1. 查询按空白切词、小写化并去重；
+1. 查询按空白、标点/特殊字符、驼峰与路径/包名分隔符切词并去重，同时保留完整片段（`AdminInitializer.java`、`2026-12-23`、包名等）；纯标点/emoji 片段不产生词项，过滤常见中英文停用词；
 2. 标题命中权重 3，正文命中权重 1（按出现次数计）；多个词全部命中时整体得分 ×2；
-3. 同分时 recent daily 优先（`date` 倒序），再按路径与起始行号稳定排序；
+3. 完整查询串（大小写不敏感）精确出现的 chunk 标记 `match="exact"` 并优先直通；其余按分数、recent daily（`date` 倒序）、路径与起始行号稳定排序；命中带 `keywordScore`；
 4. `snippet` 取块内命中行前后各一行（daily 每条即一块，因此 snippet 就是该条目行）；`lines` 为分块行号范围；
-5. `limit` 仅用于 AI 工具 `memory_search`（必填、上限 50）与检索层上限（100）；用户 RPC 搜索不传 `limit`，返回全部命中。
+5. `limit` 仅用于 AI 工具 `memory_search`（必填、上限 50，超限截断并提示）与检索层上限（100）；搜索层在带 limit 时返回 `total`/`truncated`，格式化层提示截断前总数；用户 RPC 搜索不传 `limit`，返回全部命中。
 
 调度与降级（`src/memory/search/index.ts`）：
 
@@ -629,8 +634,11 @@ export async function searchMemory(
 2. `semantic`/`hybrid`：
    - 无 `deps.embedding` → 直接关键词降级（`mode="keyword"`、`degraded=true`）；
    - 否则 `loadChunks(paths, "all")` → `syncVectorIndex`（按需创建/增量同步 `<记忆根>/.index/memory.db`）→ 按 scope 过滤参与打分的 chunks → `embed(queryPrefix + query)` → 归一化；
-   - `semantic`：对 scope chunks 做归一化点积全量扫描，过滤 `score < minScore`，按分数降序 + 与关键词一致的 tie-break（较新 daily → 路径 → 行号 → chunkID）；
-   - `hybrid`：`keywordSearch(scopeChunks, query)` + 语义候选（应用 `minScore`）→ `rrfFuse`（`k=60`，按 `chunkID` 去重，关键词命中始终保留，snippet 优先关键词，`source="hybrid"`）；
+   - `semantic`：对 scope chunks 做归一化点积全量扫描；未显式配置 `minScore` 时由全部候选分数分布计算自适应阈值（`score.ts`：最高分/中位数/均值/标准差；低分区平坦分布视为无命中，明显离群的高相关结果保留），显式 `minScore` 作为固定覆盖；精确包含查询串的 chunk 直通并优先；按分数降序 + 与关键词一致的 tie-break（较新 daily → 路径 → 行号 → chunkID）；命中带 `tier`、`semanticScore`（原始余弦）与校准到 0-1 的 `score`；
+   - `hybrid`：`keywordSearch(scopeChunks, query)` + 语义候选（同一自适应阈值/覆盖，精确命中直通）→ `rrfFuse`（`k=60`，按 `chunkID` 去重，关键词命中始终保留，snippet 优先关键词，`source="hybrid"`，保留 `match`/`tier`/`keywordScore`/`semanticScore`/`rrfScore`）；排序按 exact→keyword/hybrid→semantic 分层再按校准后的 `score` 降序；
+   - 对外 `score` 统一校准到 [0, 1]：keyword 用 `raw/(raw+1)`，semantic 用裁剪后的余弦，hybrid 用 RRF 的单调指数映射；exact 命中统一抬升到 (0.95, 1]，确保排序靠前分数更高且同一输入确定性稳定；
+   - keyword 零结果且配置 embedding 时自动切换 hybrid，返回 `mode="hybrid"`、`requestedMode="keyword"`、`autoSwitched=true`；切换失败保留原 keyword 空结果；
+   - 输出 `profile`：模型、实际阈值与来源（adaptive/fixed）、索引更新时间与 chunks、scope；格式化层输出一行运行画像并声明语料范围仅 `MEMORY.md + daily/*.md`（不含 AGENTS.md/README/源码）；
    - 成功返回 `mode=requested, degraded=false`；任一异常（配置/密钥/网络/超时/解析/维度/索引）记录不含密钥与正文的日志后回退关键词，返回 `mode="keyword", degraded=true`；
 3. `limit` 未提供不限制（GUI/TUI/RPC 用户搜索），AI 工具必填并截断到上限 50（检索层上限 100）。
 
@@ -638,7 +646,7 @@ export async function searchMemory(
 
 - 位置 `<记忆根>/.index/memory.db`，`bun:sqlite` 打开并设置 `busy_timeout=5000`、`journal_mode=WAL`、`synchronous=NORMAL`；
 - 表：`meta(key, value)` 与 `chunks(chunk_id, path, start_line, end_line, heading, date, content_hash, vector BLOB, updated_at)` + `idx_chunks_path`；
-- meta 键：`version=1`、`provider=openai-compatible`、`model`、`dim`、`chunker=1`、`passage_prefix`、`query_prefix`；任一不一致或 `dim` 缺失/变化视为失效，在写事务中清空重建，禁止混用不同模型/维度向量；
+- meta 键：`version=1`、`provider=openai-compatible`、`model`、`dim`、`chunker=2`、`passage_prefix`、`query_prefix`；任一不一致或 `dim` 缺失/变化视为失效，在写事务中清空重建，禁止混用不同模型/维度向量；
 - embedding 输入：MEMORY chunk 为 `passagePrefix + chunk.text`，daily 为 `passagePrefix + date + "\n" + chunk.text`；`content_hash = sha256(输入文本)`；查询为 `queryPrefix + query`；
 - 增量同步：复用 hash 相同且 BLOB 长度正确的行（位置变化只更新元数据），新增/变化/损坏 BLOB 批量 embedding，过期行删除；embedding 与校验全部成功后才开启写事务，失败不改动旧索引；维度变化清空后重算全部 chunks；
 - 并发：同一 dbPath 进程级 Promise 互斥队列串行同步/写入；写事务内不等待网络；
@@ -844,7 +852,7 @@ export default Plugin.define({
 ```text
 1. parseSearchCommand(prompt.text)：
    - 关键词为剩余文本（可空）
-   - 可选 --scope=all|memory|daily（默认 all）、--mode=keyword|semantic|hybrid（默认 keyword）
+   - 可选 --scope=all|memory|daily（默认 all）、--mode=keyword|semantic|hybrid（默认 keyword；配置 embedding 且 keyword 零结果时自动切换 hybrid 并说明）
    - 用户搜索不限制返回条数，不接受 --limit（limit 仅用于 AI 的 memory_search 工具且必填）
    - 空查询返回成功且 query=""（进入交互式搜索框模式）；非法 scope/mode 或传入 --limit 返回明确提示
 2. 解析失败 → events.emit("searchRequested", { sessionID, error: message })
@@ -916,7 +924,7 @@ cleanup() → abort 订阅并清空所有缓存
           "maxRetries": 1,
           "queryPrefix": "",
           "passagePrefix": "",
-          "minScore": 0.2,
+          "minScore": 0.4,
         },
       },
     },
@@ -938,7 +946,7 @@ cleanup() → abort 订阅并清空所有缓存
 | `embedding.maxRetries` | number | 1 | 正整数；非法/`<=0` 回落默认；对网络错误/超时/429/5xx 生效，4xx（除 429）不重试 |
 | `embedding.queryPrefix` | string | `""` | 查询文本前缀，参与 meta 指纹 |
 | `embedding.passagePrefix` | string | `""` | chunk 前缀，参与 meta 指纹与 `content_hash` |
-| `embedding.minScore` | number | 0.2 | 非有限数回落默认；限制在 `[-1, 1]`；semantic 过滤阈值，hybrid 只过滤语义候选 |
+| `embedding.minScore` | number? | 未设置（自适应） | 可选覆盖值；非数字/非有限数视为未设置；限制在 `[-1, 1]`；未设置时按候选分数分布自适应计算阈值；hybrid 只过滤语义候选，精确命中不受阈值限制 |
 
 注入不提供预算/模式开关：会话启动时始终注入 `MEMORY.md` 全文；需要关闭插件时使用 `"-project.memory"`。
 
@@ -1254,13 +1262,14 @@ jobs:
 | `formatEntry` | 时间格式、多行内容单行化、空内容拒绝 |
 | `parseOptions` / `parseEmbeddingOptions` | 默认值、合法值、非法类型回落、embedding 必填校验、数值回落、`minScore` 区间、`apiKeyEnv` 处理、非法字段不影响其他选项 |
 | `embedding` | URL/method/headers/body、无 key 不发 Authorization、批处理顺序、429/5xx/网络重试、4xx 不重试、超时中止、响应校验、错误不含密钥 |
-| `vector` / `hybrid` | 归一化与点积、`minScore` 过滤、稳定 tie-break、scope/limit、RRF 公式与去重、单侧命中保留、snippet 优先关键词 |
+| `vector` / `hybrid` | 归一化与点积、自适应阈值/显式 minScore 覆盖、精确命中直通、稳定 tie-break、scope/limit、RRF 公式与去重、分层排序、单侧命中保留、snippet 优先关键词、校准分数 |
 | `vector-index` | 首次建表/meta/BLOB、无变化不重复 embedding、变化/位置变化、删除条目、模型/维度/prefix 重建、BLOB 与 DB 损坏恢复、并发互斥、失败不破坏旧索引、零向量跳过 |
 | `assertDateAllowed` | 合法、未来日期、格式错误、闰日 |
 | `resolveProjectRoot` | Git 目录、`.git` 文件（worktree）、无 Git、嵌套目录 |
-| `chunkMemory` / `chunkDaily` | 按 `##` 分段、按条目分段、空文件、标题边界、行号正确 |
+| `chunkMemory` / `chunkDaily` | 按 `##` 定位并细分 `###`/列表/段落、按条目分段、空文件、标题边界、行号正确 |
+| `score` | 分数校准到 0-1 且单调、exact 抬升、自适应阈值对噪声/离群分布、显式覆盖、输入顺序无关且确定性 |
 | `keywordSearch` | 标题加权、多词、大小写、日期倒序同分、snippet、limit |
-| `formatSearchResults` | 无结果、降级说明、路径/行号/标题/日期、多行缩进片段、空片段 |
+| `formatSearchResults` | 无结果提示、降级标记（`degraded=true`）、截断总数、路径/行号/标题/日期、分数/匹配依据、多行缩进片段、空片段 |
 | `parseSearchCommand` / `/memory-search` | 默认参数、flags、拒绝 `--limit`、空查询（含仅选项）返回交互模式、非法参数；命令只发 `searchRequested` 事件（成功/错误/发送失败 fallback），明确断言不调用 `synthetic`/`prompt` |
 | `tui/state` 纯函数/控制器 | 事件解析归一化、成功/降级/异常、旧响应丢弃、事件错误不发 RPC、空查询编辑态与选项预设、编辑态切换选项不搜索/结果态重跑、retry、选中移动越界、dispose 丢弃在途响应、行号/标题格式化、关键词高亮切分 |
 | `searchMemory` | keyword 正常且不调用 embedding/不建索引；未配置 embedding 时 semantic/hybrid 降级；配置假 provider 时 semantic/hybrid 成功、scope/limit、不重复 embedding chunk、内容变化增量更新；provider 抛错/超时/维度不一致/密钥缺失时降级关键词 |
@@ -1438,7 +1447,7 @@ Java 21 + Spring Boot 4.0.8 + MyBatis-Plus 3.5.17 + PostgreSQL 16
 - 生效优先级：`ctx.storage` 运行时配置 > `ctx.options.embedding`（`opencode.jsonc` 兜底，只接受 `apiKeyEnv`）> 禁用。
 - `src/memory/search/embedding-config.ts`：
   - `parseStoredEmbeddingConfig(raw)`（纯函数）：`version===1`、`baseURL`/`model` 合法，否则整份配置非法；其余字段按默认值/范围规范化。
-  - `normalizeEmbeddingConfigInput(raw, existingApiKey, clearApiKey)`（纯函数）：必填字段校验返回字段级 `invalid_input`；`apiKey` 留空/缺失保留已有 key，`clearApiKey=true` 清除；数值回落/`minScore` 截断到 `[-1,1]`。
+  - `normalizeEmbeddingConfigInput(raw, existingApiKey, clearApiKey)`（纯函数）：必填字段校验返回字段级 `invalid_input`；`apiKey` 留空/缺失保留已有 key，`clearApiKey=true` 清除；数值回落；`minScore` 为可选覆盖值（留空/非法省略表示自适应），合法值截断到 `[-1,1]`。
   - `createEmbeddingConfigResolver({ storage, optionsEmbedding, env? })`：每次 `getEffective`/`save` 直接读取 `storage.get`（不做模块级缓存），避免 OpenCode 在不同项目/插件重载实例中各自缓存旧值导致切换项目仍显示未配置；读取失败/旧宿主无 storage 记录 warn、`storageAvailable=false` 并回退 options，`save`/`clear` 返回 `unavailable`。
   - `apiKeyConfigured`/`apiKeySource`（`storage`/`env`/`none`）只暴露状态；key 值不返回、不写日志/索引。环境变量读取只经 `embedding.ts` 的 `getEmbeddingEnvValue`/`hasEmbeddingEnvKey`。
 - `createEmbeddingProvider` 接受 `EmbeddingProviderConfig`（含可选 `apiKey`/`apiKeyEnv`）：直接 `apiKey` 优先于环境变量；`embed(texts, { onProgress })` 每批完成后上报进度。工具 `memory_search`、RPC `search`、`testEmbedding`、`reindexEmbedding` 每次调用都重新解析有效配置。

@@ -22,8 +22,11 @@ export interface EmbeddingOptions {
   readonly maxRetries: number
   readonly queryPrefix: string
   readonly passagePrefix: string
-  /** semantic 最低余弦分数；hybrid 只对语义候选应用，关键词命中始终保留。 */
-  readonly minScore: number
+  /**
+   * 可选的最低余弦分数覆盖值；hybrid 只对语义候选应用，关键词命中始终保留。
+   * 未设置时使用随分数分布自适应阈值，无需随 embedding 模型重新调参。
+   */
+  readonly minScore?: number
 }
 
 export interface MemoryOptions {
@@ -34,7 +37,8 @@ export interface MemoryOptions {
 export const DEFAULT_BATCH_SIZE = 32
 export const DEFAULT_TIMEOUT_MS = 30000
 export const DEFAULT_MAX_RETRIES = 1
-export const DEFAULT_MIN_SCORE = 0.2
+/** 仅保留给旧调用方的兼容常量；实际未配置 minScore 时使用自适应阈值。 */
+export const DEFAULT_MIN_SCORE = 0.35
 
 /** 配置缺省值；所有字段都必须有安全的默认值。 */
 export const DEFAULT_OPTIONS: MemoryOptions = {
@@ -48,9 +52,9 @@ export function resolvePositiveNumber(value: unknown, fallback: number, integer:
   return resolved >= 1 ? resolved : fallback
 }
 
-/** 解析 minScore：非有限数回落默认值，合法数值限制在 [-1, 1]。 */
-export function resolveMinScore(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_MIN_SCORE
+/** 解析可选的 minScore 覆盖值：非数字/非有限数视为未设置，合法数值限制在 [-1, 1]。 */
+export function resolveMinScore(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined
   return Math.min(1, Math.max(-1, value))
 }
 
@@ -74,6 +78,7 @@ export function parseEmbeddingOptions(raw: unknown): EmbeddingOptions | undefine
       ? record.apiKeyEnv.trim()
       : undefined
 
+  const minScore = resolveMinScore(record.minScore)
   return {
     baseURL,
     model,
@@ -83,7 +88,7 @@ export function parseEmbeddingOptions(raw: unknown): EmbeddingOptions | undefine
     maxRetries: resolvePositiveNumber(record.maxRetries, DEFAULT_MAX_RETRIES, true),
     queryPrefix: typeof record.queryPrefix === "string" ? record.queryPrefix : "",
     passagePrefix: typeof record.passagePrefix === "string" ? record.passagePrefix : "",
-    minScore: resolveMinScore(record.minScore),
+    ...(minScore === undefined ? {} : { minScore }),
   }
 }
 

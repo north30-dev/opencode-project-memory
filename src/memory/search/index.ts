@@ -5,10 +5,12 @@
  * `/memory-search` 命令只解析参数并发送事件，由 TUI/Desktop 面板调用 RPC `search`。
  *
  * 调度规则：
- * - `keyword`：完全本地，不创建索引、不调用 embedding；
+ * - `keyword`：完全本地，不创建索引、不调用 embedding；零结果且配置 embedding 时
+ *   自动回退 hybrid 并在输出标记 `autoSwitched=true`；
  * - `semantic`/`hybrid`：仅在提供有效 `embedding` 配置时启用；首次搜索按需同步
  *   `<记忆根>/.index/memory.db`，任一失败（配置/密钥/网络/超时/维度/索引）都回退关键词
- *   并返回 `mode="keyword"`、`degraded=true`。
+ *   并返回 `mode="keyword"`、`degraded=true`；
+ * - 输出附带运行画像（模型、实际阈值、索引更新时间与 chunks、scope）。
  */
 import { readdir } from "node:fs/promises"
 import { basename, sep } from "node:path"
@@ -20,6 +22,7 @@ import { isErrno, readFileSafe } from "../store.ts"
 import { chunkDaily, chunkMemory } from "./chunk.ts"
 import type { EmbeddingRuntimeConfig } from "./embedding-config.ts"
 import { createEmbeddingProvider } from "./embedding.ts"
+import { inspectIndexStatus } from "./index-status.ts"
 import { rrfFuse } from "./hybrid.ts"
 import { keywordProvider, keywordSearch } from "./keyword.ts"
 import type {
@@ -28,9 +31,10 @@ import type {
   SearchHit,
   SearchMode,
   SearchOutput,
+  SearchProfile,
   SearchScope,
 } from "./types.ts"
-import { normalizeVector, semanticSearch } from "./vector.ts"
+import { normalizeVector, semanticSearchWithMeta } from "./vector.ts"
 import { syncVectorIndex } from "./vector-index.ts"
 
 const DAILY_FILE_PATTERN = /^(\d{4}-\d{2}-\d{2})\.md$/
@@ -120,6 +124,16 @@ function matchesScope(chunk: MemoryChunk, paths: MemoryPaths, scope: SearchScope
   return chunk.path.startsWith(`${paths.dailyDir}${sep}`)
 }
 
+/** 应用 limit 并记录截断前总数，供格式化层提示「已截断」而不是把上限当全库总数。 */
+function limitHits(
+  hits: readonly SearchHit[],
+  limit: number | undefined,
+): Pick<SearchOutput, "hits" | "total" | "truncated"> {
+  if (limit === undefined) return { hits }
+  const total = hits.length
+  return { hits: hits.slice(0, limit), total, truncated: total > limit }
+}
+
 /** 关键词检索路径（也用于降级回退）：按 scope 读取并分块后打分。 */
 async function keywordFallback(
   paths: MemoryPaths,
@@ -127,15 +141,96 @@ async function keywordFallback(
   scope: SearchScope,
   limit: number | undefined,
   degraded: boolean,
+  extra: Pick<SearchOutput, "requestedMode" | "profile"> = {},
 ): Promise<SearchOutput> {
   const chunks = await loadChunks(paths, scope)
-  const hits = await keywordProvider.search(chunks, query, limit)
-  return { mode: "keyword", degraded, hits }
+  const allHits = await keywordProvider.search(chunks, query, undefined)
+  return {
+    mode: "keyword",
+    degraded,
+    ...limitHits(allHits, limit),
+    ...extra,
+    profile: { scope, ...extra.profile },
+  }
+}
+
+interface VectorSearchOutcome {
+  readonly mode: "semantic" | "hybrid"
+  readonly allHits: SearchHit[]
+  readonly profile: SearchProfile
+}
+
+/**
+ * 向量检索核心（semantic/hybrid）；失败直接抛出由调用方决定降级或回退。
+ * 无论 semantic 还是 hybrid，语义候选都使用同一套自适应阈值（或显式 minScore 覆盖）。
+ */
+async function runVectorSearch(
+  paths: MemoryPaths,
+  query: string,
+  mode: "semantic" | "hybrid",
+  scope: SearchScope,
+  deps: SearchDependencies,
+  embedding: EmbeddingOptions | EmbeddingRuntimeConfig,
+): Promise<VectorSearchOutcome> {
+  const provider = deps.embeddingProvider ?? createEmbeddingProvider(embedding)
+  // 索引始终维护全量，再按本次 scope 过滤参与打分的 chunk。
+  const allChunks = await loadChunks(paths, "all")
+  const vectors = await syncVectorIndex(paths, allChunks, provider, {
+    model: provider.model,
+    passagePrefix: embedding.passagePrefix,
+    queryPrefix: embedding.queryPrefix,
+  })
+
+  const scopeChunks = allChunks.filter((chunk) => matchesScope(chunk, paths, scope))
+  const indexStatus = await inspectIndexStatus(paths, embedding)
+  const baseProfile: SearchProfile = {
+    model: provider.model,
+    scope,
+    ...(indexStatus.updatedAt === undefined ? {} : { indexUpdatedAt: indexStatus.updatedAt }),
+    indexedChunks: indexStatus.exists ? indexStatus.chunks : scopeChunks.length,
+  }
+  if (scopeChunks.length === 0) {
+    return { mode, allHits: [], profile: baseProfile }
+  }
+
+  const queryVectors = await provider.embed([`${embedding.queryPrefix}${query}`])
+  const rawQuery = queryVectors[0]
+  if (rawQuery === undefined) throw new Error("embedding 未返回查询向量")
+  const queryVector = normalizeVector(rawQuery)
+  for (const vector of vectors.values()) {
+    if (vector.length !== queryVector.length) {
+      throw new Error("查询向量维度与索引不一致")
+    }
+    break
+  }
+
+  const semantic = semanticSearchWithMeta(
+    scopeChunks,
+    queryVector,
+    vectors,
+    embedding.minScore,
+    undefined,
+    query,
+  )
+  const profile: SearchProfile = {
+    ...baseProfile,
+    ...(semantic.threshold === undefined ? {} : { threshold: semantic.threshold }),
+    ...(semantic.thresholdMode === undefined ? {} : { thresholdMode: semantic.thresholdMode }),
+  }
+
+  if (mode === "semantic") {
+    return { mode, allHits: semantic.hits, profile }
+  }
+
+  // 关键词命中始终保留；语义候选单独应用阈值，再用 RRF 融合并分层排序。
+  const keywordHits = keywordSearch(scopeChunks, query, undefined)
+  const allHits = rrfFuse(keywordHits, semantic.hits, scopeChunks)
+  return { mode, allHits, profile }
 }
 
 /**
  * 按请求的 mode 调度检索：
- * - keyword 始终本地完成；
+ * - keyword 始终本地完成，零结果且配置了 embedding 时自动切到 hybrid 并标记 autoSwitched；
  * - semantic/hybrid 未配置 embedding 时直接降级关键词；
  * - 配置后按需同步向量索引、embed 查询并按语义/混合检索打分，失败自动降级。
  */
@@ -147,54 +242,59 @@ export async function searchMemory(
   const requested = request.mode ?? "keyword"
   const scope = request.scope ?? "all"
   const limit = resolveLimit(request.limit)
+  const requestedMode = request.mode
 
   if (requested === "keyword") {
-    return keywordFallback(paths, request.query, scope, limit, false)
+    const base = await keywordFallback(paths, request.query, scope, limit, false, {
+      ...(requestedMode === undefined ? {} : { requestedMode }),
+    })
+    if (base.hits.length > 0 || deps.embedding === undefined) return base
+    // 零结果自动回退 hybrid：避免长句自然语言被默认 keyword 挡成 0 条再二次重试。
+    try {
+      const auto = await runVectorSearch(
+        paths,
+        request.query,
+        "hybrid",
+        scope,
+        deps,
+        deps.embedding,
+      )
+      return {
+        mode: auto.mode,
+        degraded: false,
+        ...limitHits(auto.allHits, limit),
+        requestedMode: "keyword",
+        autoSwitched: true,
+        profile: auto.profile,
+      }
+    } catch (error) {
+      log.warn(`关键词零结果后自动回退 hybrid 失败，保留关键词结果：${errorMessage(error)}`)
+      return base
+    }
   }
 
   const embedding = deps.embedding
   if (embedding === undefined) {
-    return keywordFallback(paths, request.query, scope, limit, true)
+    return keywordFallback(paths, request.query, scope, limit, true, {
+      requestedMode: requested,
+      profile: { scope },
+    })
   }
 
   try {
-    const provider = deps.embeddingProvider ?? createEmbeddingProvider(embedding)
-    // 索引始终维护全量，再按本次 scope 过滤参与打分的 chunk。
-    const allChunks = await loadChunks(paths, "all")
-    const vectors = await syncVectorIndex(paths, allChunks, provider, {
-      model: provider.model,
-      passagePrefix: embedding.passagePrefix,
-      queryPrefix: embedding.queryPrefix,
-    })
-
-    const scopeChunks = allChunks.filter((chunk) => matchesScope(chunk, paths, scope))
-    if (scopeChunks.length === 0) {
-      return { mode: requested, degraded: false, hits: [] }
+    const result = await runVectorSearch(paths, request.query, requested, scope, deps, embedding)
+    return {
+      mode: result.mode,
+      degraded: false,
+      ...limitHits(result.allHits, limit),
+      ...(requestedMode === undefined ? {} : { requestedMode }),
+      profile: result.profile,
     }
-
-    const queryVectors = await provider.embed([`${embedding.queryPrefix}${request.query}`])
-    const rawQuery = queryVectors[0]
-    if (rawQuery === undefined) throw new Error("embedding 未返回查询向量")
-    const queryVector = normalizeVector(rawQuery)
-    for (const vector of vectors.values()) {
-      if (vector.length !== queryVector.length) {
-        throw new Error("查询向量维度与索引不一致")
-      }
-      break
-    }
-
-    let hits: SearchHit[]
-    if (requested === "semantic") {
-      hits = semanticSearch(scopeChunks, queryVector, vectors, embedding.minScore, limit)
-    } else {
-      // 关键词命中始终保留；语义候选单独应用 minScore，再用 RRF 融合去重。
-      const keywordHits = keywordSearch(scopeChunks, request.query, undefined)
-      const semanticHits = semanticSearch(scopeChunks, queryVector, vectors, embedding.minScore)
-      hits = rrfFuse(keywordHits, semanticHits, scopeChunks, limit)
-    }
-    return { mode: requested, degraded: false, hits }
   } catch (error) {
     log.warn(`向量检索不可用，已降级为关键词检索：${errorMessage(error)}`)
-    return keywordFallback(paths, request.query, scope, limit, true)
+    return keywordFallback(paths, request.query, scope, limit, true, {
+      requestedMode: requested,
+      profile: { scope, model: embedding.model },
+    })
   }
 }

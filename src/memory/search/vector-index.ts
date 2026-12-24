@@ -22,7 +22,7 @@ import type { EmbeddingProvider, MemoryChunk } from "./types.ts"
 import { normalizeVector } from "./vector.ts"
 
 const INDEX_VERSION = "1"
-const CHUNKER_VERSION = "1"
+const CHUNKER_VERSION = "2"
 const PROVIDER_ID = "openai-compatible"
 
 const SCHEMA_SQL = `

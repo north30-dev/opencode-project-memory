@@ -129,7 +129,7 @@ describe("syncVectorIndex", () => {
         version: "1",
         provider: "openai-compatible",
         model: "test-model",
-        chunker: "1",
+        chunker: "2",
         passage_prefix: "",
         query_prefix: "",
         dim: "2",

@@ -125,8 +125,15 @@ describe("parseStoredEmbeddingConfig", () => {
       maxRetries: 1,
       queryPrefix: "",
       passagePrefix: "",
-      minScore: 0.2,
     })
+    expect(
+      parseStoredEmbeddingConfig({
+        version: 1,
+        baseURL: "http://localhost:8080/v1",
+        model: "m",
+        minScore: 0.4,
+      })?.minScore,
+    ).toBe(0.4)
   })
 })
 
@@ -330,7 +337,6 @@ describe("createEmbeddingConfigResolver", () => {
       model: "runtime-model",
       apiKey: "k1",
       batchSize: 32,
-      minScore: 0.2,
     })
 
     // 同一进程内其他实例不重新读取 storage，立即看到新配置。

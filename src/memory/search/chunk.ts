@@ -1,8 +1,10 @@
 /**
  * 记忆分块模块。
  *
- * 分块是检索与评分的基本单位：MEMORY.md 按 `## ` 段落切分，daily 按每条
- * `- ` 列表条目切分。分块 ID 必须跨次运行稳定，用于 GUI 列表 key 与命中去重。
+ * 分块是检索与评分的基本单位：MEMORY.md 先按 `## ` 段落定位，再在段落内按
+ * `###` 子标题、列表条目与段落细分为更小分块（每块保留所属 `##` 标题），
+ * daily 按每条 `- ` 列表条目切分。分块 ID 必须跨次运行稳定，用于 GUI 列表 key
+ * 与命中去重。
  */
 import { createHash } from "node:crypto"
 import { basename } from "node:path"
@@ -12,6 +14,8 @@ import type { MemoryChunk } from "./types.ts"
 const DAILY_ENTRY_PATTERN = /^- /
 const DAILY_TIME_PATTERN = /^- \d{2}:\d{2} — /
 const DAILY_DATE_PATTERN = /^(\d{4}-\d{2}-\d{2})\.md$/
+const LIST_ITEM_PATTERN = /^\s*(?:[-*+]|\d+\.)\s+/
+const SUBHEADING_PATTERN = /^#{3,6}\s+(.+)$/
 
 /** 稳定分块 ID：path + 锚点 + 同锚点出现序号（避免重复标题/时间冲突）。 */
 function chunkID(path: string, anchor: string, occurrence: number): string {
@@ -30,9 +34,72 @@ function trimTrailingEmpty(lines: readonly string[], start: number, end: number)
   return last
 }
 
+interface MemoryUnit {
+  readonly start: number
+  readonly end: number
+  readonly subheading?: string
+  readonly subheadingLine?: string
+}
+
+/** 在 `##` 段落内按子标题/列表条目/段落切分更小单元，行号为原文件 0-based 闭区间。 */
+function splitMemoryUnits(lines: readonly string[], start: number, end: number): MemoryUnit[] {
+  const units: MemoryUnit[] = []
+  let index = start
+  let subheading: string | undefined
+  let subheadingLine: string | undefined
+
+  while (index <= end) {
+    const line = lines[index] ?? ""
+    if (line.trim() === "") {
+      index++
+      continue
+    }
+
+    const subheadingMatch = SUBHEADING_PATTERN.exec(line)
+    if (subheadingMatch) {
+      subheading = (subheadingMatch[1] ?? "").trim()
+      subheadingLine = line
+      index++
+      continue
+    }
+
+    const unitStart = index
+    index++
+    if (LIST_ITEM_PATTERN.test(line)) {
+      // 列表条目包含其缩进/普通续行，直到空行、下一个条目或子标题。
+      while (index <= end) {
+        const next = lines[index] ?? ""
+        if (next.trim() === "") break
+        if (SUBHEADING_PATTERN.test(next)) break
+        if (LIST_ITEM_PATTERN.test(next)) break
+        index++
+      }
+    } else {
+      // 普通段落按空行、子标题或列表条目分界。
+      while (index <= end) {
+        const next = lines[index] ?? ""
+        if (next.trim() === "") break
+        if (SUBHEADING_PATTERN.test(next)) break
+        if (LIST_ITEM_PATTERN.test(next)) break
+        index++
+      }
+    }
+
+    units.push({
+      start: unitStart,
+      end: index - 1,
+      ...(subheading === undefined ? {} : { subheading }),
+      ...(subheadingLine === undefined ? {} : { subheadingLine }),
+    })
+  }
+
+  return units
+}
+
 /**
- * `MEMORY.md` 按每个 `## ` 段落分块（含标题行），保留 heading 与 1-based 行号范围。
- * 首个 `## ` 之前的前言不参与检索。
+ * `MEMORY.md` 先按 `## ` 段落定位，再细分为子标题/列表条目/段落分块；
+ * 每块 text 以所属 `## 标题`（及可选 `### 子标题`）开头保留上下文，lines 只覆盖
+ * 该块正文的实际行号范围。首个 `## ` 之前的前言不参与检索。
  */
 export function chunkMemory(path: string, content: string): MemoryChunk[] {
   const lines = normalizeLines(content)
@@ -47,22 +114,46 @@ export function chunkMemory(path: string, content: string): MemoryChunk[] {
       continue
     }
 
-    const start = index
+    const sectionStart = index
+    const headingLine = line
     const heading = line.slice(3).trim()
     index++
     while (index < lines.length && !(lines[index] ?? "").startsWith("## ")) index++
-    const end = trimTrailingEmpty(lines, start, index - 1)
+    const sectionEnd = trimTrailingEmpty(lines, sectionStart, index - 1)
+    const units = splitMemoryUnits(lines, sectionStart + 1, sectionEnd)
 
-    const occurrence = seen.get(heading) ?? 0
-    seen.set(heading, occurrence + 1)
+    if (units.length === 0) {
+      const anchor = `${heading}\0\0`
+      const occurrence = seen.get(anchor) ?? 0
+      seen.set(anchor, occurrence + 1)
+      chunks.push({
+        id: chunkID(path, anchor, occurrence),
+        path,
+        text: headingLine,
+        lines: [sectionStart + 1, sectionStart + 1],
+        heading,
+      })
+      continue
+    }
 
-    chunks.push({
-      id: chunkID(path, heading, occurrence),
-      path,
-      text: lines.slice(start, end + 1).join("\n"),
-      lines: [start + 1, end + 1],
-      heading,
-    })
+    for (const unit of units) {
+      const unitLines = lines.slice(unit.start, unit.end + 1)
+      const prefix = [headingLine]
+      if (unit.subheadingLine !== undefined) prefix.push(unit.subheadingLine)
+      const anchor = `${heading}\0${unit.subheading ?? ""}\0${(unitLines[0] ?? "").trim()}`
+      const occurrence = seen.get(anchor) ?? 0
+      seen.set(anchor, occurrence + 1)
+      const unitHeading =
+        unit.subheading === undefined ? heading : `${heading} / ${unit.subheading}`
+
+      chunks.push({
+        id: chunkID(path, anchor, occurrence),
+        path,
+        text: [...prefix, ...unitLines].join("\n"),
+        lines: [unit.start + 1, unit.end + 1],
+        heading: unitHeading,
+      })
+    }
   }
 
   return chunks

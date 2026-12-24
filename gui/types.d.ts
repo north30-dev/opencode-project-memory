@@ -126,7 +126,7 @@ interface GuiEmbeddingConfigStatus {
   maxRetries: number
   queryPrefix: string
   passagePrefix: string
-  minScore: number
+  minScore?: number
   storageAvailable: boolean
 }
 

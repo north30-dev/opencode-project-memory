@@ -68,7 +68,7 @@
       "maxRetries": 1,
       "queryPrefix": "",
       "passagePrefix": "",
-      "minScore": 0.2
+      "minScore": 0.4
     }
   }
 }
@@ -86,7 +86,7 @@
 | `maxRetries` | 否 | `1` | 网络错误、超时、429、5xx 时的重试次数 |
 | `queryPrefix` | 否 | `""` | 查询文本前缀（如 e5 模型 `query: `）；会参与模型指纹 |
 | `passagePrefix` | 否 | `""` | 记忆 chunk 前缀（如 e5 模型 `passage: `）；会参与模型指纹与 `content_hash` |
-| `minScore` | 否 | `0.2` | `semantic` 模式最低余弦分数；`hybrid` 只对语义候选应用该阈值，关键词命中始终保留 |
+| `minScore` | 否 | 自适应 | 可选固定阈值覆盖；省略时按候选分数分布自适应；`hybrid` 只对语义候选应用，关键词命中始终保留 |
 
 解析规则（遵守 FR-6.2 / FR-6.3，非法值不能导致插件加载失败）：
 

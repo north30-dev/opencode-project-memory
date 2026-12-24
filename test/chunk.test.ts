@@ -25,12 +25,12 @@ describe("chunkMemory", () => {
     expect(chunks[0]).toMatchObject({
       path: MEMORY_PATH,
       heading: "技术栈",
-      lines: [5, 6],
+      lines: [6, 6],
       text: "## 技术栈\n使用 Bun",
     })
     expect(chunks[1]).toMatchObject({
       heading: "已知陷阱",
-      lines: [9, 10],
+      lines: [10, 10],
       text: "## 已知陷阱\n禁止 process.cwd()",
     })
     expect(chunks[0]?.id).not.toBe(chunks[1]?.id)
@@ -121,5 +121,60 @@ describe("embeddingText / contentHash", () => {
     expect(contentHash("2026-12-15\n- 10:00 — deploy")).toBe(base)
     expect(contentHash("passage: 2026-12-15\n- 10:00 — deploy")).not.toBe(base)
     expect(contentHash("2026-12-16\n- 10:00 — deploy")).not.toBe(base)
+  })
+})
+
+describe("chunkMemory 细分为更小分块", () => {
+  test("## 段落内按列表条目切块，每块保留所属 ## 标题与实际行号", () => {
+    const content = [
+      "# 项目记忆",
+      "",
+      "## 规范",
+      "- 前端：使用 Prettier",
+      "- 安全：不返回 key",
+      "- 测试：覆盖边界",
+    ].join("\n")
+    const chunks = chunkMemory(MEMORY_PATH, content)
+    expect(chunks).toHaveLength(3)
+    expect(chunks.map((chunk) => chunk.heading)).toEqual(["规范", "规范", "规范"])
+    expect(chunks.map((chunk) => chunk.lines)).toEqual([
+      [4, 4],
+      [5, 5],
+      [6, 6],
+    ])
+    expect(chunks[0]?.text).toBe("## 规范\n- 前端：使用 Prettier")
+    expect(chunks[1]?.text).toContain("安全：不返回 key")
+    expect(new Set(chunks.map((chunk) => chunk.id)).size).toBe(3)
+    expect(chunkMemory(MEMORY_PATH, content).map((chunk) => chunk.id)).toEqual(
+      chunks.map((chunk) => chunk.id),
+    )
+  })
+
+  test("### 子标题与段落被细分为独立分块并带子标题标签", () => {
+    const content = [
+      "## 架构",
+      "### 前端",
+      "使用 UI 节点",
+      "",
+      "### 后端",
+      "使用 RPC",
+      "- 子项 A",
+      "- 子项 B",
+    ].join("\n")
+    const chunks = chunkMemory(MEMORY_PATH, content)
+    expect(chunks.map((chunk) => chunk.heading)).toEqual([
+      "架构 / 前端",
+      "架构 / 后端",
+      "架构 / 后端",
+      "架构 / 后端",
+    ])
+    expect(chunks.map((chunk) => chunk.lines)).toEqual([
+      [3, 3],
+      [6, 6],
+      [7, 7],
+      [8, 8],
+    ])
+    expect(chunks[0]?.text).toBe("## 架构\n### 前端\n使用 UI 节点")
+    expect(chunks[1]?.text).toBe("## 架构\n### 后端\n使用 RPC")
   })
 })

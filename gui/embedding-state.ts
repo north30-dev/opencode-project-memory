@@ -46,7 +46,7 @@ function embeddingInitialForm(): GuiEmbeddingForm {
     maxRetries: "1",
     queryPrefix: "",
     passagePrefix: "",
-    minScore: "0.2",
+    minScore: "",
   }
 }
 
@@ -99,7 +99,9 @@ function embeddingNormalizeStatus(raw: unknown): GuiEmbeddingStatus | undefined 
       maxRetries: embeddingFiniteNumber(config.maxRetries, 1),
       queryPrefix: typeof config.queryPrefix === "string" ? config.queryPrefix : "",
       passagePrefix: typeof config.passagePrefix === "string" ? config.passagePrefix : "",
-      minScore: embeddingFiniteNumber(config.minScore, 0.2),
+      ...(embeddingOptionalNumber(config.minScore) === undefined
+        ? {}
+        : { minScore: embeddingOptionalNumber(config.minScore) as number }),
       storageAvailable: config.storageAvailable === true,
     },
     index: {
@@ -187,7 +189,7 @@ function embeddingFormFromStatus(status: GuiEmbeddingStatus): GuiEmbeddingForm {
     maxRetries: String(config.maxRetries),
     queryPrefix: config.queryPrefix,
     passagePrefix: config.passagePrefix,
-    minScore: String(config.minScore),
+    minScore: config.minScore === undefined ? "" : String(config.minScore),
   }
 }
 

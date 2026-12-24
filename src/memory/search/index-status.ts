@@ -41,7 +41,7 @@ function missingStatus(path: string): VectorIndexStatus {
  */
 export async function inspectIndexStatus(
   paths: MemoryPaths,
-  config: EmbeddingRuntimeConfig | undefined,
+  config: Pick<EmbeddingRuntimeConfig, "model" | "passagePrefix" | "queryPrefix"> | undefined,
 ): Promise<VectorIndexStatus> {
   const path = vectorIndexPath(paths)
   try {
