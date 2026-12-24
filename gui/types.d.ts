@@ -17,7 +17,7 @@ interface GuiOverview {
 }
 
 /** 标签页、检索模式/范围与通用加载状态。 */
-type GuiTab = "memory" | "daily" | "search"
+type GuiTab = "memory" | "daily" | "search" | "index"
 type GuiSearchMode = "keyword" | "semantic" | "hybrid"
 type GuiSearchScope = "all" | "memory" | "daily"
 type GuiLoadStatus = "idle" | "loading" | "ready" | "error"
@@ -235,8 +235,6 @@ interface GuiEmbeddingActions {
   clearApiKey(): void
   clearConfig(): void
   test(): void
-  sync(): void
-  fullReindex(): void
   /** 下拉框选择模型后写回受控编辑器。 */
   setModel(model: string): void
   /** 设置页/主面板渲染时调用：目标未加载时触发一次状态查询。 */
@@ -272,6 +270,44 @@ interface GuiEmbeddingController {
   stopPolling(): void
   /** 用户手动编辑表单后调用：避免迟到的状态响应覆盖正在输入的内容。 */
   markFormEdited(): void
+  dispose(): void
+}
+
+/** 项目记忆面板「索引」标签页状态：只属于当前会话/项目。 */
+interface GuiProjectIndexState {
+  status: GuiLoadStatus
+  data: GuiEmbeddingStatus | undefined
+  error: string
+  operation: "idle" | "reindexing"
+  operationError: string
+  notice: string
+  polling: boolean
+}
+
+interface GuiProjectIndexActions {
+  refresh(): void
+  sync(): void
+  fullReindex(): void
+  loadIfNeeded(): void
+}
+
+interface GuiProjectIndexControllerDeps {
+  rpc(method: string, input: unknown, options?: ServerRequestOptions): Promise<GuiRpcResponse>
+  spawn(run: () => Promise<void>): void
+  fire(): void
+  i18n: Pick<I18nService, "T">
+  confirm(message: string, title?: string, confirmLabel?: string): Promise<boolean>
+  setTimer?(run: () => void, ms: number): unknown
+  clearTimer?(handle: unknown): void
+}
+
+interface GuiProjectIndexController {
+  readonly actions: GuiProjectIndexActions
+  getState(): GuiProjectIndexState
+  getSummary(): GuiEmbeddingSummary | undefined
+  render(sessionID: string, directory: string): void
+  focus(sessionID: string, directory: string): void
+  stopPolling(): void
   dispose(): void
 }
 

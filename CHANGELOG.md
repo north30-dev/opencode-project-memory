@@ -16,7 +16,9 @@
   - GUI：原生 Settings 页（`id: "embedding"`）、命令 `embedding-settings`、搜索页向量状态条与「设置」按钮、`embeddingRequested` 事件订阅、配置表单/清除 API key/清除运行时配置/测试连接/同步索引/强制全量重建（确认框）/刷新、只读状态与 800ms 任务轮询（离开设置页/切会话/dispose 清理）；仍只申请 `server-rpc`。
   - TUI：`project-memory.embedding` 面板与 `embeddingRequested` 订阅、键盘配置表单/操作按钮/确认框/toast/轮询与 disposal 清理、palette 命令「项目记忆：向量检索设置」；不读写文件、无网络调用。
   - 测试：`embedding-config`、`index-status`、`vector-rebuild`、`embedding-jobs`、`command-embedding`、`embedding-rpc`、`embedding-provider-m9`、`gui-embedding-state`、`gui-embedding-controller`、`tui-embedding-state` 与 `tool` 动态配置覆盖；中英文 locale 与 README 同步。
-  - 后续改进：设置页布局调整为 baseURL → apiKey → model 下拉框 → 测试连接按钮，填写接口地址与 API 密钥后自动防抖测试连通性并拉取嵌入模型列表（在按钮下方标注连接结果），选择模型后可再点测试连接验证探针；清除运行时配置前增加确认弹窗；同步索引/强制全量重建前自动保存当前表单配置，避免未点保存时提示尚未配置 embedding。
+  - 修复：embedding 全局运行时配置改为每次解析直接读取 `ctx.storage`（移除模块级长期缓存），解决切换项目/插件重载实例后仍显示“尚未配置 embedding”的问题；新增跨实例更新回归测试。
+- 后续改进：将「同步索引」/「强制全量重建」与当前项目索引状态从全局 Settings 页移到项目记忆主面板新增的「向量索引」标签页，按当前会话项目独立管理；全局设置页仅保留全局 embedding 配置、测试连接与全局配置状态，项目面板未配置时引导到设置页。
+- 后续改进：设置页布局调整为 baseURL → apiKey → model 下拉框 → 测试连接按钮，填写接口地址与 API 密钥后自动防抖测试连通性并拉取嵌入模型列表（在按钮下方标注连接结果），选择模型后可再点测试连接验证探针；清除运行时配置前增加确认弹窗；同步索引/强制全量重建前自动保存当前表单配置，避免未点保存时提示尚未配置 embedding。
 - 后续改进：修复设置页初始状态迟到响应覆盖用户输入（可能清空刚填写的 API key）的问题；用户已编辑表单后不再用迟到的状态覆盖输入；API key 输入自动去除首尾空白与误粘贴的 `Bearer ` 前缀；401 错误补充不含密钥的鉴权排查提示。
 - 后续改进：GUI 设置页字段使用本地化标签（不再显示内部变量名），布局调整为 baseURL → apiKey → 测试连接按钮 → model 下拉框；`testEmbedding` 支持未保存的表单草稿配置（修复填写后测试连接仍提示“尚未配置 embedding”），并请求 `${baseURL}/models`、用 `filterEmbeddingModels` 筛选嵌入模型 ID 返回给 GUI 下拉框（TUI 同步发送表单草稿并在 model 为空时自动选择首个候选）；修复设置页渲染期同步触发信号导致输入框异常。
 

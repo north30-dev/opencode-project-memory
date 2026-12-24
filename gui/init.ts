@@ -9,6 +9,9 @@ const { createController: makeController } = require("./controller.ts")
 const { renderMemoryPanel: renderPanelTree } = require("./panel.ts")
 const { parseSearchEvent: parseGuiSearchEvent } = require("./state.ts")
 const { createEmbeddingController: makeEmbeddingController } = require("./embedding-controller.ts")
+const {
+  createProjectIndexController: makeProjectIndexController,
+} = require("./project-index-controller.ts")
 const { renderEmbeddingSettings: renderSettingsTree } = require("./embedding-panel.ts")
 const { parseEmbeddingEvent: parseGuiEmbeddingEvent } = require("./embedding-state.ts")
 
@@ -92,6 +95,22 @@ module.exports = plugin.defineWindow((ctx) => {
     return { sessionID: "__embedding_settings__" }
   }
 
+  async function confirmAction(
+    message: string,
+    title?: string,
+    confirmLabel?: string,
+  ): Promise<boolean> {
+    try {
+      return await Dialog.ConfirmAsync({
+        title: title ?? I18n.T("embedding.confirmFullTitle"),
+        body: message,
+        confirmLabel: confirmLabel ?? I18n.T("embedding.confirmFullConfirm"),
+      })
+    } catch {
+      return false
+    }
+  }
+
   const embeddingDeps: GuiEmbeddingControllerDeps = {
     i18n: I18n,
     editors: embeddingEditors,
@@ -101,19 +120,22 @@ module.exports = plugin.defineWindow((ctx) => {
     },
     fire: () => changed.Fire(),
     getTarget: resolveEmbeddingTarget,
-    confirm: async (message, title, confirmLabel) => {
-      try {
-        return await Dialog.ConfirmAsync({
-          title: title ?? I18n.T("embedding.confirmFullTitle"),
-          body: message,
-          confirmLabel: confirmLabel ?? I18n.T("embedding.confirmFullConfirm"),
-        })
-      } catch {
-        return false
-      }
-    },
+    confirm: confirmAction,
   }
   const embeddingController: GuiEmbeddingController = makeEmbeddingController(embeddingDeps)
+
+  // 项目索引控制器只绑定当前会话所属项目，不读取全局设置页表单。
+  const projectIndexDeps: GuiProjectIndexControllerDeps = {
+    i18n: I18n,
+    rpc: (method, input, options) => Server.RpcAsync(RPC_ID, method, input, options),
+    spawn: (run) => {
+      task.spawn(run)
+    },
+    fire: () => changed.Fire(),
+    confirm: confirmAction,
+  }
+  const projectIndexController: GuiProjectIndexController =
+    makeProjectIndexController(projectIndexDeps)
 
   const panelActions: GuiPanelActions = Object.assign({}, controller.actions, {
     openEmbeddingSettings: () => {
@@ -166,8 +188,12 @@ module.exports = plugin.defineWindow((ctx) => {
     } else {
       embeddingController.stopPolling()
     }
+    if (route.kind !== "session") projectIndexController.stopPolling()
   })
-  ctx.Disposing.Connect(() => embeddingController.dispose())
+  ctx.Disposing.Connect(() => {
+    embeddingController.dispose()
+    projectIndexController.dispose()
+  })
 
   // 左侧边栏入口：sidebar.section 槽位只提供 server/directory，
   // 因此通过 Layout.OpenPanel 打开当前路由会话的面板；样式仿原生导航行（图标 + 文案）。
@@ -219,7 +245,7 @@ module.exports = plugin.defineWindow((ctx) => {
     },
   })
 
-  // 原生 Settings 页：全局倍率/向量配置、测试连接、增量同步与强制全量重建。
+  // 原生 Settings 页：仅全局向量检索配置、测试连接与全局配置状态。
   ctx.AddSettingsPage({
     id: "embedding",
     title: I18n.T("embedding.settingsTitle"),
@@ -242,7 +268,7 @@ module.exports = plugin.defineWindow((ctx) => {
         description: I18n.T("embedding.apiKeyHint"),
       },
       {
-        id: "embedding-index",
+        id: "embedding-status",
         title: I18n.T("embedding.statusSection"),
         description: I18n.T("embedding.settingsDescription"),
       },
@@ -287,12 +313,8 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         embeddingController.onTargetChanged()
       }
-      if (embeddingController.getState().status === "idle") {
-        task.spawn(async () => {
-          embeddingController.actions.loadIfNeeded()
-        })
-      }
       controller.render(props.sessionId, props.directory)
+      projectIndexController.render(props.sessionId, props.directory)
       return view.Memo(
         "project-memory",
         `${props.sessionId}:${I18n.Locale().id}:${changed.Version()}:${queryEditor.Version()}`,
@@ -304,13 +326,15 @@ module.exports = plugin.defineWindow((ctx) => {
             controller.getState(),
             panelActions,
             I18n,
-            embeddingController.getSummary(),
+            projectIndexController.getState(),
+            projectIndexController.actions,
+            projectIndexController.getSummary(),
           ),
       )
     },
     onFocus: (props) => {
       controller.focus(props.sessionId, props.directory)
-      embeddingController.actions.loadIfNeeded()
+      projectIndexController.focus(props.sessionId, props.directory)
     },
   })
 })

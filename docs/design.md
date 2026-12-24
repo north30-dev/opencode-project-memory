@@ -233,10 +233,12 @@ gui/                    # 仓库根，宿主直接加载，不参与服务端 bu
 ├── plugin.toml         # id / contract / capabilities / entry
 ├── init.ts             # defineWindow：面板、命令、侧边栏槽位、RPC 调用装配
 ├── controller.ts       # 加载/重试/请求竞态状态机（依赖注入，可单测）
-├── embedding-controller.ts # embedding 设置 RPC/表单水合/轮询状态机（CommonJS）
+├── embedding-controller.ts # 全局 embedding 设置页控制器（配置/测试/自动测试防抖，CommonJS）
 ├── embedding-state.ts  # embedding 纯状态/表单归一化（CommonJS，可单测）
-├── embedding-panel.ts  # 原生 Settings 页 ui 树（配置表单/状态/操作按钮）
-├── panel.ts            # 三个视图的 ui 树（CommonJS；搜索页含 embedding 状态条）
+├── embedding-panel.ts  # 原生 Settings 页 ui 树（仅全局配置表单/测试/全局状态）
+├── project-index-controller.ts # 当前项目索引状态/重建/确认/800ms 轮询（CommonJS）
+├── index-panel.ts      # 项目记忆面板「向量索引」标签页 ui 树
+├── panel.ts            # 四个视图（记忆/日志/搜索/向量索引）的 ui 树
 ├── state.ts            # 纯状态与格式化（CommonJS，可单测）
 ├── types.d.ts          # GUI 内部共享的结构类型（含 GuiSearchEvent）
 ├── tsconfig.json       # extends gui-experimental/tsconfig.json
@@ -1437,7 +1439,7 @@ Java 21 + Spring Boot 4.0.8 + MyBatis-Plus 3.5.17 + PostgreSQL 16
 - `src/memory/search/embedding-config.ts`：
   - `parseStoredEmbeddingConfig(raw)`（纯函数）：`version===1`、`baseURL`/`model` 合法，否则整份配置非法；其余字段按默认值/范围规范化。
   - `normalizeEmbeddingConfigInput(raw, existingApiKey, clearApiKey)`（纯函数）：必填字段校验返回字段级 `invalid_input`；`apiKey` 留空/缺失保留已有 key，`clearApiKey=true` 清除；数值回落/`minScore` 截断到 `[-1,1]`。
-  - `createEmbeddingConfigResolver({ storage, optionsEmbedding, env? })`：懒加载 `storage.get`；模块级缓存只缓存 storage 运行时配置（`loaded/config/storage`），`save`/`clear` 同步更新，同一服务进程所有插件实例立即生效；读取失败/旧宿主无 storage 记录 warn、`storageAvailable=false` 并回退 options，`save`/`clear` 返回 `unavailable`。
+  - `createEmbeddingConfigResolver({ storage, optionsEmbedding, env? })`：每次 `getEffective`/`save` 直接读取 `storage.get`（不做模块级缓存），避免 OpenCode 在不同项目/插件重载实例中各自缓存旧值导致切换项目仍显示未配置；读取失败/旧宿主无 storage 记录 warn、`storageAvailable=false` 并回退 options，`save`/`clear` 返回 `unavailable`。
   - `apiKeyConfigured`/`apiKeySource`（`storage`/`env`/`none`）只暴露状态；key 值不返回、不写日志/索引。环境变量读取只经 `embedding.ts` 的 `getEmbeddingEnvValue`/`hasEmbeddingEnvKey`。
 - `createEmbeddingProvider` 接受 `EmbeddingProviderConfig`（含可选 `apiKey`/`apiKeyEnv`）：直接 `apiKey` 优先于环境变量；`embed(texts, { onProgress })` 每批完成后上报进度。工具 `memory_search`、RPC `search`、`testEmbedding`、`reindexEmbedding` 每次调用都重新解析有效配置。
 
@@ -1474,9 +1476,10 @@ Java 21 + Spring Boot 4.0.8 + MyBatis-Plus 3.5.17 + PostgreSQL 16
 ### 17.5 GUI
 
 - `gui/embedding-state.ts`：embedding 状态/任务/测试结果归一化、表单读写（apiKey 永不回显）、保存负载构造（非数字/空省略）、`embeddingRequested` 事件解析、摘要生成。
-- `gui/embedding-controller.ts`：RPC 调用（save/clear/clearApiKey/test/sync/full）、请求序号丢弃旧响应、目标会话切换重置、800ms 轮询（定时器可注入；`dispose`/离开设置页/切换会话时清理）。
-- `gui/embedding-panel.ts`：原生 Settings 页配置表单（顺序 baseURL → apiKey + 清除 key → model 下拉框 → 测试连接按钮/结果 → apiKeyEnv 与可选参数；标签本地化而非变量名）、提示、操作按钮、只读状态/任务进度/脱敏错误；测试连接使用当前表单草稿，返回的 `models` 存入控制器状态驱动下拉框，选择模型写回受控 model 编辑器；用户编辑 baseURL/API key 后约 600ms 防抖自动测试（model 留空，只验证连通性并拉取模型列表）。清除运行时配置前用确认框；同步/全量重建前先调用 saveEmbeddingConfig 保存当前表单再启动任务。
-- `gui/init.ts`：`ctx.AddSettingsPage({ id: "embedding", ... })`、命令 `embedding-settings`、`Server.OnEvent("rpc.project-memory.embeddingRequested")` 订阅（记录目标会话、错误事件只展示错误、`Layout.OpenSettings("embedding")`）、`App.RouteChanged` 离开设置页停止轮询/进入刷新、`ctx.Disposing` 清理；主面板搜索页顶部显示 embedding 状态条与「设置」按钮；设置页无 sessionID，目标优先取事件/当前主面板会话，其次 `App.Route()`/`Sessions.Routed()`/`Sessions.List()[0]`。
+- `gui/embedding-controller.ts`：仅负责全局配置 RPC（embeddingStatus/save/clear/clearApiKey/test）、表单水合、自动测试防抖与请求序号丢弃旧响应、目标会话切换重置；不包含项目索引任务轮询或重建按钮。
+- `gui/embedding-panel.ts`：原生 Settings 页全局配置表单（顺序 baseURL → apiKey + 清除 key → model 下拉框 → 测试连接按钮/结果 → apiKeyEnv 与可选参数；标签本地化而非变量名）、提示、保存/清除/刷新操作按钮与全局配置状态；不展示任何项目索引状态或同步/重建按钮。测试连接使用当前表单草稿，返回的 `models` 存入控制器状态驱动下拉框，选择模型写回受控 model 编辑器；用户编辑 baseURL/API key 后约 600ms 防抖自动测试（model 留空，只验证连通性并拉取模型列表）；清除运行时配置前用确认框。
+- `gui/project-index-controller.ts` 与 `gui/index-panel.ts`：项目记忆主面板新增「向量索引」标签页，按当前会话 sessionID/directory 调用 `embeddingStatus`/`reindexEmbedding`；展示当前项目索引状态/任务进度/脱敏错误与同步索引/强制全量重建（确认框）/刷新；任务运行期间 800ms 轮询，切换会话/离开面板/dispose 清理；未配置全局 embedding 时引导到设置页，不在项目面板修改或自动保存全局配置。
+- `gui/init.ts`：`ctx.AddSettingsPage({ id: "embedding", ... })`、命令 `embedding-settings`、`Server.OnEvent("rpc.project-memory.embeddingRequested")` 订阅（记录目标会话、错误事件只展示错误、`Layout.OpenSettings("embedding")`）、`App.RouteChanged` 离开设置页停止轮询/进入刷新、`ctx.Disposing` 清理；主面板新增项目索引控制器（render/focus 绑定当前会话，离开会话路由时停止轮询），搜索页顶部状态条与「设置」按钮使用当前项目摘要；设置页无 sessionID，目标优先取事件/当前主面板会话，其次 `App.Route()`/`Sessions.Routed()`/`Sessions.List()[0]`。
 - 仍只申请 `server-rpc`，所有数据经 `Server.RpcAsync("project-memory", ...)` 且带 `{ directory }`；i18n 新增 embedding 文案（中/英）。
 
 ### 17.6 TUI
@@ -1486,11 +1489,11 @@ Java 21 + Spring Boot 4.0.8 + MyBatis-Plus 3.5.17 + PostgreSQL 16
 
 ### 17.7 测试与风险
 
-- 单测：`test/embedding-config.test.ts`、`index-status.test.ts`、`vector-rebuild.test.ts`、`embedding-jobs.test.ts`、`command-embedding.test.ts`、`embedding-rpc.test.ts`、`embedding-provider-m9.test.ts`、`gui-embedding-state.test.ts`、`gui-embedding-controller.test.ts`、`tui-embedding-state.test.ts`、`tool.test.ts`（运行时 storage 配置覆盖 options）；全部使用 fake provider / fake storage / 本地 `Bun.serve` mock。
+- 单测：`test/embedding-config.test.ts`、`index-status.test.ts`、`vector-rebuild.test.ts`、`embedding-jobs.test.ts`、`command-embedding.test.ts`、`embedding-rpc.test.ts`、`embedding-provider-m9.test.ts`、`gui-embedding-state.test.ts`、`gui-embedding-controller.test.ts`、`gui-project-index-controller.test.ts`、`tui-embedding-state.test.ts`、`tool.test.ts`（运行时 storage 配置覆盖 options）；全部使用 fake provider / fake storage / 本地 `Bun.serve` mock。
 - 风险与应对：
   - `ctx.storage` 为宿主明文 durable JSON（不保证加密）：UI/文档提示，保留 `apiKeyEnv`。
   - 任务状态不持久化，重启后回到 idle：索引已提交部分仍有效，下次搜索按 M8 增量补齐。
   - 重建期间记忆变化：写锁内快照校验失败并提示重试，不破坏旧索引。
   - 保存配置时任务仍在运行：任务使用启动时快照配置；完成后 `matchesConfig` 可能为 false，界面提示重建。
   - 客户端轮询竞态：序号 + 定时器清理（面板关闭/切会话/离开设置页/dispose）。
-  - 多插件实例共享全局配置：模块级缓存 + storage 同步更新；测试通过 `resetEmbeddingConfigCache()` 隔离。
+  - 多插件实例/跨项目共享全局配置：每次解析直接读 storage，不依赖可能因模块重载/独立实例而过期的内存缓存；`resetEmbeddingConfigCache()` 保留为空操作兼容旧测试。

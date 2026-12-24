@@ -122,5 +122,10 @@
   "embedding.testModelsFound": "Connection OK; found {{count}} embedding models",
   "embedding.testModelsEmpty": "Connection OK, but no matching embedding models were found",
   "embedding.testSuccessNoDim": "Connection OK in {{elapsedMs}} ms",
-  "embedding.clearConfigConfirmConfirm": "Clear"
+  "embedding.clearConfigConfirmConfirm": "Clear",
+  "embedding.indexTab": "Vector index",
+  "embedding.indexTabTitle": "Current project index",
+  "embedding.indexTabDescription": "Manages only the vector index of the project for the current session; embedding settings are global and can be changed in Settings.",
+  "embedding.projectNotConfigured": "Global embedding is not configured yet, so the index cannot be synced or rebuilt; configure it in Settings first.",
+  "embedding.indexMovedHint": "Index status and sync/full rebuild have moved to the current session's Project Memory panel → Vector index."
 }

@@ -122,5 +122,10 @@
   "embedding.testModelsFound": "连接成功，发现 {{count}} 个可用嵌入模型",
   "embedding.testModelsEmpty": "连接成功，但未发现名称匹配的嵌入模型",
   "embedding.testSuccessNoDim": "连接成功，耗时 {{elapsedMs}} ms",
-  "embedding.clearConfigConfirmConfirm": "确认清除"
+  "embedding.clearConfigConfirmConfirm": "确认清除",
+  "embedding.indexTab": "向量索引",
+  "embedding.indexTabTitle": "当前项目索引",
+  "embedding.indexTabDescription": "仅管理当前会话所属项目的向量索引；embedding 配置为全局设置，可在设置页修改。",
+  "embedding.projectNotConfigured": "当前尚未配置全局 embedding，无法同步或重建索引；请先到设置页完成配置。",
+  "embedding.indexMovedHint": "索引状态与同步/全量重建已移至当前会话的「项目记忆」面板 →「向量索引」。"
 }

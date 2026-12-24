@@ -1,5 +1,6 @@
-// project-memory 设置页：全局 embedding 运行时配置表单 + 只读状态/任务进度。
-// CommonJS 模块：只做 ui.* 映射，所有 RPC 与轮询由 gui/embedding-controller.ts 完成。
+// project-memory 设置页：仅包含全局 embedding 运行时配置表单、测试连接与全局配置状态。
+// 当前项目的索引状态与重建操作在项目记忆面板的「索引」标签页（gui/index-panel.ts）。
+// CommonJS 模块：只做 ui.* 映射，所有 RPC 由 gui/embedding-controller.ts 完成。
 
 function embeddingFormatTime(ms: number | undefined): string {
   if (ms === undefined) return "—"
@@ -31,11 +32,8 @@ function renderEmbeddingSettings(
   const busies = state.operation !== "idle"
   const data = state.data
   const config = data?.config
-  const index = data?.index
-  const job = data?.job
   const saving = state.operation === "saving" || state.operation === "clearing"
   const testing = state.operation === "testing"
-  const reindexing = state.operation === "reindexing" || job?.state === "running" || state.polling
 
   const apiKeyPlaceholder = config?.apiKeyConfigured
     ? i18n.T("embedding.apiKeyKeep")
@@ -276,24 +274,6 @@ function renderEmbeddingSettings(
         onPress: view.Handler(() => actions.save()),
       }),
       ui.button({
-        key: "embedding-sync",
-        text: i18n.T("embedding.sync"),
-        variant: "outline",
-        size: "small",
-        loading: reindexing,
-        disabled: busies,
-        onPress: view.Handler(() => actions.sync()),
-      }),
-      ui.button({
-        key: "embedding-full-reindex",
-        text: i18n.T("embedding.fullReindex"),
-        variant: "danger",
-        size: "small",
-        loading: reindexing,
-        disabled: busies,
-        onPress: view.Handler(() => actions.fullReindex()),
-      }),
-      ui.button({
         key: "embedding-clear-config",
         text: i18n.T("embedding.clearConfig"),
         variant: "outline",
@@ -349,7 +329,7 @@ function renderEmbeddingSettings(
       }),
       ...(state.status === "loading" && !data
         ? [ui.text(i18n.T("embedding.loading"), { size: 12, color: "text-weak" })]
-        : data && config && index && job
+        : data && config
           ? [
               ui.text(
                 i18n.T("embedding.configStatus", {
@@ -374,100 +354,12 @@ function renderEmbeddingSettings(
                     ),
                   ]
                 : []),
-              ui.text(
-                index.exists
-                  ? i18n.T("embedding.indexStatus", {
-                      chunks: index.chunks,
-                      dim: index.dim ?? "—",
-                      model: index.model ?? "—",
-                      matches: index.matchesConfig
-                        ? i18n.T("embedding.matches")
-                        : i18n.T("embedding.mismatch"),
-                    })
-                  : i18n.T("embedding.indexMissing"),
-                {
-                  size: 12,
-                  color: index.corrupt
-                    ? "status-danger"
-                    : index.exists && !index.matchesConfig
-                      ? "status-warning"
-                      : "text-base",
-                  wrap: true,
-                  shrink: true,
-                },
-              ),
-              ...(index.corrupt
-                ? [
-                    ui.text(i18n.T("embedding.indexCorrupt"), {
-                      size: 12,
-                      color: "status-danger",
-                      wrap: true,
-                      shrink: true,
-                    }),
-                  ]
-                : []),
-              ...(index.exists
-                ? [
-                    ui.text(
-                      i18n.T("embedding.indexMeta", {
-                        path: index.path,
-                        updatedAt: embeddingFormatTime(index.updatedAt),
-                      }),
-                      {
-                        size: 11,
-                        mono: true,
-                        color: "text-weaker",
-                        wrap: true,
-                        shrink: true,
-                      },
-                    ),
-                  ]
-                : []),
-              ...(index.exists && !index.matchesConfig && config.configured
-                ? [
-                    ui.text(i18n.T("embedding.needsRebuildNotice"), {
-                      size: 12,
-                      color: "status-warning",
-                      wrap: true,
-                      shrink: true,
-                    }),
-                  ]
-                : []),
-              ui.text(
-                i18n.T("embedding.jobStatus", {
-                  state: i18n.T(`embedding.jobState.${job.state}`),
-                  mode: job.mode ? i18n.T(`embedding.jobMode.${job.mode}`) : "—",
-                  processed: job.processed,
-                  total: job.total,
-                }),
-                {
-                  size: 12,
-                  color: job.state === "error" ? "status-danger" : "text-base",
-                  wrap: true,
-                  shrink: true,
-                },
-              ),
-              ...(job.error
-                ? [
-                    ui.text(i18n.T("embedding.jobError", { message: job.error }), {
-                      size: 12,
-                      color: "status-danger",
-                      wrap: true,
-                      shrink: true,
-                    }),
-                  ]
-                : []),
-              ...(job.finishedAt
-                ? [
-                    ui.text(
-                      i18n.T("embedding.jobTimes", {
-                        startedAt: embeddingFormatTime(job.startedAt),
-                        finishedAt: embeddingFormatTime(job.finishedAt),
-                      }),
-                      { size: 11, color: "text-weaker", wrap: true, shrink: true },
-                    ),
-                  ]
-                : []),
+              ui.text(i18n.T("embedding.indexMovedHint"), {
+                size: 11,
+                color: "text-weaker",
+                wrap: true,
+                shrink: true,
+              }),
             ]
           : []),
     ]),

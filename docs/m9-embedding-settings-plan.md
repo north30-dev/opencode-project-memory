@@ -136,7 +136,7 @@ export interface EffectiveEmbeddingConfig {
 }
 ```
 
-- 模块级缓存只缓存 `ctx.storage` 读到的运行时配置（`loaded` 标记）；首次 `load` 时读 `ctx.storage.get("embedding.config")`，保存/清除时同步更新缓存，保证同一进程内所有插件实例下一次调用立即使用新配置。
+- 不做模块级长期缓存：每次 `getEffective`/`save` 直接读取 `ctx.storage.get("embedding.config")`，避免跨项目/插件重载实例缓存旧值（已修复切换项目仍显示未配置的问题）。
 - 没有运行时配置（或 storage 不可用/读取失败/内容非法）时回退 `ctx.options.embedding`（`parseOptions` 结果）；来源标记 `options`；都没有则 `disabled`。
 - `apiKeyConfigured`：运行时配置有非空 `apiKey`（`apiKeySource: "storage"`）或 `apiKeyEnv` 对应环境变量非空（`apiKeySource: "env"`），否则 `false`（`"none"`）。
 - `createEmbeddingProvider` 调整：接收 `EmbeddingRuntimeConfig`，直接使用 `config.apiKey`（若存在），否则按 `apiKeyEnv` 读环境变量；错误文案仍只含环境变量名/通用原因，不含 key。
@@ -457,7 +457,7 @@ try {
   - 保存校验（baseURL/model/数值/minScore）、`apiKey` 保留/替换/清除、`apiKeyEnv`、`apiKey` 优先于 env；
   - `apiKeyConfigured`/`apiKeySource` 正确且响应不含 key；
   - clear 移除 storage key 并回退 options；storage 不可用/读取失败降级；
-  - 缓存：保存后同一进程立即生效；清除后回退；多实例共享（模块级缓存）。
+  - 读取：每次解析直接读 storage，保存/清除后立即生效；清除后回退；不依赖模块级缓存。
 - `embedding` provider：直接 `apiKey` 请求头正确；不泄露 key；进度回调（可选）。
 - `index-status`：不存在不创建目录；存在读取 chunks/dim/model/updatedAt/matchesConfig；损坏返回 `corrupt` 不重命名/不重建；缺 dim/meta 不匹配。
 - `vector-index` 全量重建：forceRebuild 全部重新 embedding（hash 相同也调用）、进度回调、失败保留旧索引、chunk 集合变化冲突、零向量跳过、事务后缓存更新。
@@ -528,6 +528,6 @@ try {
 | R-M9-5 | 保存配置时重建任务正在运行 | 任务使用启动时快照配置；完成后状态显示 `matchesConfig=false`，提示重新重建 |
 | R-M9-6 | 客户端轮询/面板关闭竞态 | 轮询定时器随面板/会话/dispose 清理；状态控制器请求序号丢弃旧响应 |
 | R-M9-7 | RPC 返回 key 或日志泄露 | 统一输出结构只含 `apiKeyConfigured`/`apiKeySource`；测试断言响应/日志/索引不含 key |
-| R-M9-8 | 多插件实例/多会话共享全局配置 | 配置模块级缓存 + storage 源；保存/清除同步更新缓存；状态查询读全局配置 |
+| R-M9-8 | 多插件实例/多会话共享全局配置 | storage 为唯一事实来源，每次解析直接读取；状态查询读全局配置 |
 | R-M9-9 | 状态查询误创建/修改索引 | 只读检查，不存在直接返回；损坏只报告；不调用建表/重命名/同步 |
 | R-M9-10 | 旧宿主无 `ctx.storage`/`ctx.rpc` | 记录 warn，回退 options/关键词检索；RPC 不可用时不阻塞服务端其他功能 |

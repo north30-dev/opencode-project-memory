@@ -3,6 +3,7 @@
 // 不使用 React/Solid，也没有打包步骤。
 
 const guiState = require("./state.ts")
+const renderProjectIndexTab = require("./index-panel.ts").renderProjectIndex
 
 const MODES: readonly GuiSearchMode[] = ["keyword", "semantic", "hybrid"]
 const SCOPES: readonly GuiSearchScope[] = ["all", "memory", "daily"]
@@ -15,6 +16,8 @@ function renderMemoryPanel(
   state: GuiState,
   actions: GuiPanelActions,
   i18n: I18nService,
+  projectIndexState: GuiProjectIndexState,
+  projectIndexActions: GuiProjectIndexActions,
   embeddingSummary?: GuiEmbeddingSummary,
 ): UiNode {
   const width = Math.max(240, props.width)
@@ -29,15 +32,31 @@ function renderMemoryPanel(
           badge: String(state.overview.data?.daily.length ?? 0),
         },
         { id: "search", label: i18n.T("tab.search") },
+        { id: "index", label: i18n.T("embedding.indexTab") },
       ],
       value: state.tab,
       onChange: view.Handler((event) => {
-        if (event.value === "memory" || event.value === "daily" || event.value === "search") {
+        if (
+          event.value === "memory" ||
+          event.value === "daily" ||
+          event.value === "search" ||
+          event.value === "index"
+        ) {
           actions.setTab(event.value)
         }
       }),
     }),
-    renderBody(ui, view, state, actions, i18n, width, embeddingSummary),
+    renderBody(
+      ui,
+      view,
+      state,
+      actions,
+      i18n,
+      width,
+      projectIndexState,
+      projectIndexActions,
+      embeddingSummary,
+    ),
   ])
 }
 
@@ -102,6 +121,8 @@ function renderBody(
   actions: GuiPanelActions,
   i18n: I18nService,
   width: number,
+  projectIndexState: GuiProjectIndexState,
+  projectIndexActions: GuiProjectIndexActions,
   embeddingSummary?: GuiEmbeddingSummary,
 ): UiNode {
   if (state.overview.status === "error" && !state.overview.data) {
@@ -116,6 +137,16 @@ function renderBody(
 
   if (state.tab === "memory") return renderMemory(ui, state, i18n)
   if (state.tab === "daily") return renderDaily(ui, view, state, actions, i18n, width)
+  if (state.tab === "index") {
+    return renderProjectIndexTab(
+      ui,
+      view,
+      projectIndexState,
+      projectIndexActions,
+      i18n,
+      actions.openEmbeddingSettings,
+    )
+  }
   return renderSearch(ui, view, state, actions, i18n, width, embeddingSummary)
 }
 

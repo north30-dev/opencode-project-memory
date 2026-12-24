@@ -360,6 +360,29 @@ describe("createEmbeddingConfigResolver", () => {
     expect(JSON.stringify(saved)).not.toContain("k1")
   })
 
+  test("storage 被其他插件实例/模块更新后，已读取过旧值的解析器立即看到最新配置", async () => {
+    const storage = createFakeStorage()
+    const resolver = createEmbeddingConfigResolver({ storage, optionsEmbedding: OPTIONS })
+    // 先读取一次并得到“未配置”（模拟另一个项目的插件实例曾缓存旧值）。
+    expect((await resolver.getEffective()).source).toBe("options")
+    // 直接写入 storage，模拟另一个项目/插件实例执行 saveEmbeddingConfig。
+    await storage.set(EMBEDDING_CONFIG_STORAGE_KEY, {
+      version: 1,
+      baseURL: "https://runtime.example.com/v1",
+      model: "runtime-model",
+      apiKey: "k1",
+      batchSize: 32,
+      timeoutMs: 30000,
+      maxRetries: 1,
+      queryPrefix: "",
+      passagePrefix: "",
+      minScore: 0.2,
+    })
+    const effective = await resolver.getEffective()
+    expect(effective.source).toBe("storage")
+    expect(effective.config).toMatchObject({ model: "runtime-model" })
+  })
+
   test("非法输入不写 storage；写入失败返回 unavailable", async () => {
     const storage = createFakeStorage()
     const resolver = createEmbeddingConfigResolver({ storage })

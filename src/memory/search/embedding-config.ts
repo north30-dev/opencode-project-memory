@@ -102,36 +102,11 @@ export interface EmbeddingConfigResolver {
   isStorageAvailable(): boolean
 }
 
-interface RuntimeCache {
-  loaded: boolean
-  config: EmbeddingRuntimeConfig | undefined
-}
-
-// 缓存 key：真实 OpenCode 宿主 storage 带有 scan 方法，多个插件实例共用模块级 key，
-// 保存/清除后所有实例立即生效；测试替身等其它对象按对象身份隔离，避免并发用例串扰。
-const HOST_STORAGE_CACHE_KEY = {}
-let runtimeCaches = new WeakMap<object, RuntimeCache>()
-
-function cacheKeyFor(storage: EmbeddingStorage): object {
-  return typeof (storage as { scan?: unknown }).scan === "function"
-    ? HOST_STORAGE_CACHE_KEY
-    : storage
-}
-
-function getRuntimeCache(storage: EmbeddingStorage): RuntimeCache {
-  const key = cacheKeyFor(storage)
-  let entry = runtimeCaches.get(key)
-  if (entry === undefined) {
-    entry = { loaded: false, config: undefined }
-    runtimeCaches.set(key, entry)
-  }
-  return entry
-}
-
-/** 清空模块级缓存（仅测试使用；避免用例之间互相影响）。 */
-export function resetEmbeddingConfigCache(): void {
-  runtimeCaches = new WeakMap<object, RuntimeCache>()
-}
+// 不做进程内长期缓存：OpenCode 可能在不同项目/重载场景下创建独立的插件模块实例，
+// 模块级缓存会导致某个项目一直看到保存前的旧配置（例如另一个项目保存后仍显示未配置）。
+// 每次解析直接读取宿主 storage（单次 key 读取开销很小），保证全局配置跨项目立即一致。
+/** 保留导出以兼容旧测试；当前实现不再缓存运行时配置。 */
+export function resetEmbeddingConfigCache(): void {}
 
 /** 判断对象是否为非数组的普通记录。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -301,44 +276,38 @@ export function createEmbeddingConfigResolver(
     log.warn(message)
   }
 
-  async function load(): Promise<void> {
-    if (storage === undefined || !storageAvailable) return
-    const cache = getRuntimeCache(storage)
-    // 模块级缓存命中：其他实例保存/清除后已同步更新，无需重复读取。
-    if (cache.loaded) return
+  let invalidWarned = false
+
+  /** 每次直接从宿主 storage 读取运行时配置，避免跨项目/重载实例缓存过期。 */
+  async function readRuntime(): Promise<EmbeddingRuntimeConfig | undefined> {
+    if (storage === undefined) return undefined
     try {
       const raw = await storage.get(EMBEDDING_CONFIG_STORAGE_KEY)
-      if (raw === undefined || raw === null) {
-        cache.loaded = true
-        cache.config = undefined
-        return
-      }
+      storageAvailable = true
+      if (raw === undefined || raw === null) return undefined
       const parsed = parseStoredEmbeddingConfig(raw)
       if (parsed === undefined) {
         // 不记录原始内容，避免把可能误放的密钥写入日志。
-        log.warn(
-          "embedding 运行时配置非法（version/baseURL/model 无效），已回退到 options.embedding",
-        )
-        cache.loaded = true
-        cache.config = undefined
-        return
+        if (!invalidWarned) {
+          invalidWarned = true
+          log.warn(
+            "embedding 运行时配置非法（version/baseURL/model 无效），已回退到 options.embedding",
+          )
+        }
+        return undefined
       }
-      cache.loaded = true
-      cache.config = parsed
+      return parsed
     } catch (error) {
       storageAvailable = false
-      cache.loaded = true
-      cache.config = undefined
       warnUnavailableOnce(
         `读取 embedding 运行时配置失败，已回退 options.embedding：${errorMessage(error)}`,
       )
+      return undefined
     }
   }
 
   async function getEffective(): Promise<EffectiveEmbeddingConfig> {
-    await load()
-    const cache = storage === undefined ? undefined : getRuntimeCache(storage)
-    const runtime = cache?.loaded ? cache.config : undefined
+    const runtime = await readRuntime()
     if (runtime !== undefined) {
       return {
         source: "storage",
@@ -389,13 +358,11 @@ export function createEmbeddingConfigResolver(
         }
       }
 
-      // 保留已有 key 需要先加载当前存储配置；读取失败不允许覆盖。
-      await load()
+      // 保留已有 key 需要先读取当前存储配置；读取失败不允许覆盖。
+      const existing = await readRuntime()
       if (!storageAvailable) {
         return { ok: false, error: "unavailable", reason: "host_storage_unavailable" }
       }
-      const cache = getRuntimeCache(storage)
-      const existing = cache.loaded ? cache.config : undefined
       const normalized = normalizeEmbeddingConfigInput(
         input.config,
         existing?.apiKey,
@@ -413,8 +380,6 @@ export function createEmbeddingConfigResolver(
         log.warn(`保存 embedding 运行时配置失败：${errorMessage(error)}`)
         return { ok: false, error: "unavailable", reason: "storage_write_failed" }
       }
-      cache.loaded = true
-      cache.config = normalized.config
       storageAvailable = true
       return { ok: true }
     },
@@ -429,9 +394,7 @@ export function createEmbeddingConfigResolver(
         log.warn(`清除 embedding 运行时配置失败：${errorMessage(error)}`)
         return { ok: false, error: "unavailable", reason: "storage_remove_failed" }
       }
-      const clearCache = getRuntimeCache(storage)
-      clearCache.loaded = true
-      clearCache.config = undefined
+      storageAvailable = true
       return { ok: true }
     },
 

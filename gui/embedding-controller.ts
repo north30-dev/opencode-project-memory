@@ -1,20 +1,17 @@
-// project-memory GUI 向量检索设置面板的控制器：
-// 负责 RPC 调用（embeddingStatus/save/clear/test/reindex）、表单编辑器同步、
-// 请求竞态（递增序号丢弃旧响应）与后台任务状态轮询（面板离开/会话切换/dispose 时停止）。
+// project-memory GUI 全局 embedding 设置页的控制器：
+// 负责全局配置 RPC（embeddingStatus/save/clear/test）、表单编辑器同步、
+// 自动测试防抖与请求竞态（递增序号丢弃旧响应）。
+// 当前项目索引状态与重建操作在 gui/project-index-controller.ts。
 // 依赖通过 deps 注入，可在 bun test 中直接测试。
 
 const embState = require("./embedding-state.ts")
 const guiStateLib = require("./state.ts")
 
-const EMBEDDING_POLL_INTERVAL_MS = 800
 const EMBEDDING_AUTO_TEST_DELAY_MS = 600
 
 function createEmbeddingController(deps: GuiEmbeddingControllerDeps): GuiEmbeddingController {
   let state: GuiEmbeddingState = embState.embeddingInitialState()
   let statusSeq = 0
-  let pollSeq = 0
-  let pollHandle: unknown
-  let pollScheduled = false
   let disposed = false
   let lastTargetKey = ""
   let formEdited = false
@@ -95,16 +92,6 @@ function createEmbeddingController(deps: GuiEmbeddingControllerDeps): GuiEmbeddi
     startTest(target, targetKey(target), true)
   }
 
-  function stopPollingInternal(): void {
-    pollSeq++
-    if (pollHandle !== undefined) {
-      clearTimer(pollHandle)
-      pollHandle = undefined
-    }
-    pollScheduled = false
-    if (state.polling) state = { ...state, polling: false }
-  }
-
   /** 同步当前目标：切换会话/目录时丢弃旧项目状态并停止轮询。 */
   function syncTarget(): GuiEmbeddingTarget | undefined {
     const target = deps.getTarget()
@@ -116,7 +103,6 @@ function createEmbeddingController(deps: GuiEmbeddingControllerDeps): GuiEmbeddi
       statusSeq++
       testSeq++
       cancelAutoTest()
-      stopPollingInternal()
       if (hadState) {
         // 切到另一个项目/会话：索引状态属于项目，重置数据与表单水合标记。
         state = embState.embeddingInitialState()
@@ -157,11 +143,6 @@ function createEmbeddingController(deps: GuiEmbeddingControllerDeps): GuiEmbeddi
             if (hydrate) {
               writeFormHydrated(data)
             }
-            if (data.job.state === "running") {
-              ensurePolling(target)
-            } else {
-              stopPollingInternal()
-            }
           }
         } else {
           state = embState.embeddingApplyStatusFailure(state, guiStateLib.parseRpcError(res))
@@ -172,62 +153,6 @@ function createEmbeddingController(deps: GuiEmbeddingControllerDeps): GuiEmbeddi
       }
       deps.fire()
     })
-  }
-
-  function ensurePolling(target: GuiEmbeddingTarget): void {
-    if (disposed || pollScheduled || pollHandle !== undefined) return
-    if (!state.polling) state = { ...state, polling: true }
-    schedulePoll(target)
-  }
-
-  function schedulePoll(target: GuiEmbeddingTarget): void {
-    pollScheduled = true
-    pollHandle = setTimer(() => {
-      pollScheduled = false
-      pollHandle = undefined
-      void pollOnce(target)
-    }, EMBEDDING_POLL_INTERVAL_MS)
-  }
-
-  async function pollOnce(target: GuiEmbeddingTarget): Promise<void> {
-    if (disposed || !state.polling) return
-    const key = targetKey(target)
-    if (key !== lastTargetKey) return
-    const seq = ++pollSeq
-    try {
-      const res = await deps.rpc(
-        "embeddingStatus",
-        { sessionID: target.sessionID },
-        rpcOptions(target),
-      )
-      if (disposed || seq !== pollSeq || key !== lastTargetKey || !state.polling) return
-      if (guiStateLib.isRpcOk(res)) {
-        const data = embState.embeddingNormalizeStatus(guiStateLib.rpcOutput(res))
-        if (data) {
-          state = embState.embeddingApplyStatusSuccess(state, data, false)
-          if (data.job.state === "running") {
-            schedulePoll(target)
-          } else {
-            const message =
-              data.job.state === "error"
-                ? `${deps.i18n.T("embedding.noticeReindexFailed")}${data.job.error ? `：${data.job.error}` : ""}`
-                : deps.i18n.T("embedding.noticeReindexDone")
-            state = embState.embeddingApplyNotice(state, message)
-            state = { ...state, polling: false }
-          }
-        } else {
-          stopPollingInternal()
-        }
-      } else {
-        state = embState.embeddingApplyOperationError(state, guiStateLib.parseRpcError(res))
-        stopPollingInternal()
-      }
-    } catch (error) {
-      if (disposed || seq !== pollSeq || key !== lastTargetKey) return
-      state = embState.embeddingApplyOperationError(state, describeEmbeddingError(error))
-      stopPollingInternal()
-    }
-    deps.fire()
   }
 
   function beginOperation(
@@ -337,7 +262,6 @@ function createEmbeddingController(deps: GuiEmbeddingControllerDeps): GuiEmbeddi
               deps.i18n.T("embedding.invalidStatus"),
             )
           } else {
-            stopPollingInternal()
             finishSuccessStatus(data, deps.i18n.T("embedding.noticeCleared"))
           }
         } else {
@@ -396,119 +320,6 @@ function createEmbeddingController(deps: GuiEmbeddingControllerDeps): GuiEmbeddi
     startTest(target, targetKey(target), false)
   }
 
-  function startReindex(target: GuiEmbeddingTarget, key: string, mode: GuiEmbeddingJobMode): void {
-    deps.spawn(async () => {
-      try {
-        // 同步/全量重建前先保存当前表单，避免用户填好却未点保存时提示尚未配置 embedding。
-        const form = embState.embeddingReadForm(deps.editors)
-        const config = embState.embeddingBuildSaveConfig(form)
-        const saveRes = await deps.rpc(
-          "saveEmbeddingConfig",
-          { sessionID: target.sessionID, config },
-          rpcOptions(target),
-        )
-        if (disposed || key !== lastTargetKey) return
-        if (!guiStateLib.isRpcOk(saveRes)) {
-          state = embState.embeddingApplyOperationError(state, guiStateLib.parseRpcError(saveRes))
-          deps.fire()
-          return
-        }
-        const saved = embState.embeddingNormalizeStatus(guiStateLib.rpcOutput(saveRes))
-        if (!saved) {
-          state = embState.embeddingApplyOperationError(
-            state,
-            deps.i18n.T("embedding.invalidStatus"),
-          )
-          deps.fire()
-          return
-        }
-        formEdited = false
-        state = embState.embeddingApplyStatusSuccess(state, saved, true)
-        writeFormHydrated(saved)
-        deps.fire()
-
-        const res = await deps.rpc(
-          "reindexEmbedding",
-          { sessionID: target.sessionID, mode },
-          rpcOptions(target),
-        )
-        if (disposed || key !== lastTargetKey) return
-        if (guiStateLib.isRpcOk(res)) {
-          const job = embState.embeddingNormalizeJob(guiStateLib.rpcOutput(res))
-          if (!job) {
-            state = embState.embeddingApplyOperationError(
-              state,
-              deps.i18n.T("embedding.invalidStatus"),
-            )
-          } else {
-            state = embState.embeddingApplyJob(state, job)
-            if (job.state === "running") {
-              state = embState.embeddingApplyNotice(
-                state,
-                deps.i18n.T("embedding.noticeReindexStarted"),
-              )
-              ensurePolling(target)
-            } else if (job.state === "error") {
-              state = embState.embeddingApplyOperationError(
-                state,
-                `${deps.i18n.T("embedding.noticeReindexFailed")}${job.error ? `：${job.error}` : ""}`,
-              )
-            } else {
-              state = embState.embeddingApplyNotice(
-                state,
-                deps.i18n.T("embedding.noticeReindexDone"),
-              )
-            }
-          }
-        } else {
-          state = embState.embeddingApplyOperationError(state, guiStateLib.parseRpcError(res))
-        }
-      } catch (error) {
-        if (disposed || key !== lastTargetKey) return
-        state = embState.embeddingApplyOperationError(state, describeEmbeddingError(error))
-      }
-      deps.fire()
-    })
-  }
-
-  function syncIndex(): void {
-    const started = beginOperation("reindexing")
-    if (!started) return
-    startReindex(started.target, started.key, "incremental")
-  }
-
-  async function fullReindex(): Promise<void> {
-    if (state.operation !== "idle") return
-    const target = syncTarget()
-    if (!target) {
-      reportNoTarget()
-      return
-    }
-    const chunks = state.data?.index.chunks ?? 0
-    let confirmed = false
-    try {
-      confirmed = await deps.confirm(
-        deps.i18n.T("embedding.confirmFullMessage", { count: chunks }),
-        deps.i18n.T("embedding.confirmFullTitle"),
-      )
-    } catch {
-      confirmed = false
-    }
-    if (!confirmed || disposed || state.operation !== "idle") return
-    const current = syncTarget()
-    if (!current) {
-      reportNoTarget()
-      return
-    }
-    beginAndStart(current, "full")
-  }
-
-  function beginAndStart(target: GuiEmbeddingTarget, mode: GuiEmbeddingJobMode): void {
-    state = embState.embeddingApplyOperation(state, "reindexing")
-    deps.fire()
-    startReindex(target, targetKey(target), mode)
-  }
-
   const actions: GuiEmbeddingActions = {
     refresh() {
       if (state.operation !== "idle") return
@@ -531,12 +342,6 @@ function createEmbeddingController(deps: GuiEmbeddingControllerDeps): GuiEmbeddi
     },
     test() {
       testConnection()
-    },
-    sync() {
-      syncIndex()
-    },
-    fullReindex() {
-      void fullReindex()
     },
     setModel(model) {
       if (disposed || deps.editors.model.Text() === model) return
@@ -576,7 +381,6 @@ function createEmbeddingController(deps: GuiEmbeddingControllerDeps): GuiEmbeddi
         statusSeq++
         testSeq++
         cancelAutoTest()
-        stopPollingInternal()
         state = embState.embeddingInitialState()
         deps.fire()
         return
@@ -588,12 +392,11 @@ function createEmbeddingController(deps: GuiEmbeddingControllerDeps): GuiEmbeddi
       statusSeq++
       testSeq++
       cancelAutoTest()
-      stopPollingInternal()
       state = hadTarget ? embState.embeddingInitialState() : state
       deps.fire()
     },
     stopPolling() {
-      stopPollingInternal()
+      // 设置页不再负责任务轮询；保留空实现兼容调用方。
     },
     markFormEdited() {
       if (writingForm) return
@@ -605,7 +408,6 @@ function createEmbeddingController(deps: GuiEmbeddingControllerDeps): GuiEmbeddi
       statusSeq++
       testSeq++
       cancelAutoTest()
-      stopPollingInternal()
     },
   }
 }

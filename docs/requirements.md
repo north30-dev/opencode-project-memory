@@ -178,7 +178,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-6.2 | 非法配置值必须回落到默认值，不得导致插件加载失败（除类型完全错误） | P0 |
 | FR-6.3 | 配置读取失败时使用默认值并记录日志 | P0 |
 | FR-6.4 | 支持可选 `options.embedding`（`baseURL`/`model` 必填，`apiKeyEnv`/`batchSize`/`timeoutMs`/`maxRetries`/`queryPrefix`/`passagePrefix`/`minScore` 可选）：缺失或必填非法时禁用向量检索；`options.embedding` 只接受 `apiKeyEnv`（不接受明文 `apiKey`），不写日志/不返回客户端/不写入索引；非法数值回落默认值，`minScore` 限制在 `[-1, 1]` | P0 |
-| FR-6.5 | 全局运行时 embedding 配置：保存于宿主 `ctx.storage`（key `embedding.config`，durable JSON，插件作用域，全局所有项目共享，不写项目记忆目录/索引/`opencode.jsonc`）；优先级为 storage 运行时配置 > `options.embedding` > 禁用；首次懒加载，保存/清除后同一服务进程中所有插件实例下一次解析立即生效（无需重启）；storage 不可用/读取失败/内容非法时记录不含密钥的 warn 并回退 `options.embedding` | P0 |
+| FR-6.5 | 全局运行时 embedding 配置：保存于宿主 `ctx.storage`（key `embedding.config`，durable JSON，插件作用域，全局所有项目共享，不写项目记忆目录/索引/`opencode.jsonc`）；优先级为 storage 运行时配置 > `options.embedding` > 禁用；每次解析直接读取 `ctx.storage`（不缓存旧值），保存/清除后所有项目与插件实例下一次解析立即生效（无需重启）；storage 不可用/读取失败/内容非法时记录不含密钥的 warn 并回退 `options.embedding` | P0 |
 | FR-6.6 | 运行时配置字段：`version=1`、`baseURL`（http/https、去尾部斜杠、无空白）、`model`（trim 非空）必填；可选 `apiKey`、`apiKeyEnv`（环境变量名）、`batchSize`/`timeoutMs`/`maxRetries`（正整数默认 32/30000/1）、`queryPrefix`/`passagePrefix`（默认空串）、`minScore`（默认 0.2，限制 `[-1, 1]`）；`apiKey` 优先于 `apiKeyEnv`，两者都可为空（本地无鉴权服务）。保存时校验失败返回 `invalid_input` 且不写 storage；`apiKey` 留空/未传保持已有 key，`clearApiKey: true` 清除；清除运行时配置移除 storage key 并回退 `options.embedding` | P0 |
 | FR-6.7 | `memory_search` 工具、RPC `search`、`testEmbedding`、`reindexEmbedding` 每次调用都解析最新有效配置；保存新 `model`/前缀后旧索引指纹不匹配（`matchesConfig=false`），首次 semantic/hybrid 搜索仍按 M8 自动重建或用户手动重建，不混用旧向量 | P0 |
 
@@ -214,7 +214,8 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-9.9 | GUI 页面使用宿主提供的 `ui.*` 声明式节点与 `ctx.CreateSignal()`，不引入 React/Solid 等前端框架，不增加打包步骤 | P0 |
 | FR-9.10 | GUI 订阅 `rpc.project-memory.searchRequested` 事件：空查询事件切到搜索页并预设模式/范围、清空输入框等待用户输入，不报错也不发起搜索；非空查询预设搜索框与参数并触发搜索（不传 limit，返回全部命中）；错误事件展示错误；通过 `Layout.OpenPanel("main", { sessionId })` 打开事件所属会话的面板，不把其他会话的事件套到当前面板；连接随窗口半区停止自动结束 | P0 |
 | FR-9.11 | GUI 提供原生 Settings 页（`ctx.AddSettingsPage({ id: "embedding", ... })`，`Layout.OpenSettings("embedding")` 打开）、命令面板命令 `embedding-settings` 与「项目记忆」搜索页顶部状态条（已配置/未配置/索引需重建 + 设置按钮）；订阅 `rpc.project-memory.embeddingRequested` 事件打开设置页并刷新状态，错误事件只展示错误；连接随窗口半区停止自动结束；仍只申请 `server-rpc`，所有数据经 `Server.RpcAsync("project-memory", ...)` 且带 `{ directory }` | P0 |
-| FR-9.12 | GUI 设置页表单可编辑全局 `baseURL`/`apiKey`（密码式、不回显）/`apiKeyEnv`/`batchSize`/`timeoutMs`/`maxRetries`/`queryPrefix`/`passagePrefix`/`minScore` 与 `model` 下拉框（顺序为 baseURL → apiKey → model 下拉框 → 测试连接按钮 → 可选参数）；字段标签使用本地化友好文案而非代码变量名；用户填完 baseURL 与 apiKey/已保存密钥后自动防抖测试连通性（不要求先选模型）并在按钮下方标注成功/失败、自动拉取筛选嵌入模型列表供下拉选择，选完模型后可再点测试连接发送探针；清除运行时配置前必须弹窗确认；点击同步索引/强制全量重建时自动保存当前表单配置后再启动重建（保存失败则不重建并展示错误）；提供保存、清除 API key、清除运行时配置、测试连接、同步索引、强制全量重建（确认框）、刷新；只读展示配置来源/API key 状态/storage 可用性、索引路径/chunks/dim/model/是否匹配/更新时间/损坏提示、任务状态/进度/脱敏错误；任务运行期间约 800ms 轮询 `embeddingStatus`，离开设置页/关闭面板/切换会话/dispose 时停止定时器；状态归一化与竞态逻辑在纯 TS 模块中可单测 | P0 |
+| FR-9.12 | GUI 全局设置页表单仅配置全局 embedding：可编辑 `baseURL`/`apiKey`（密码式、不回显）/`apiKeyEnv`/`batchSize`/`timeoutMs`/`maxRetries`/`queryPrefix`/`passagePrefix`/`minScore` 与 `model` 下拉框（顺序为 baseURL → apiKey → model 下拉框 → 测试连接按钮 → 可选参数）；字段标签使用本地化友好文案而非代码变量名；用户填完 baseURL 与 apiKey/已保存密钥后自动防抖测试连通性（不要求先选模型）并在按钮下方标注成功/失败、自动拉取筛选嵌入模型列表供下拉选择，选完模型后可再点测试连接发送探针；提供保存、清除 API key、清除运行时配置（必须弹窗确认）、测试连接、刷新；只读展示全局配置来源/API key 状态/storage 可用性，不展示或操作任何当前项目的索引状态/任务/重建按钮；状态归一化与竞态逻辑在纯 TS 模块中可单测 | P0 |
+| FR-9.13 | 项目记忆主面板新增「向量索引」标签页（tab id `index`），只绑定当前会话所属项目：展示该项目的只读索引状态（存在/损坏/chunks/dim/model/是否匹配当前配置/更新时间/路径）、任务状态/进度/脱敏错误；提供同步索引、强制全量重建（确认框）、刷新；任务运行期间约 800ms 轮询 `embeddingStatus`，切换会话/离开面板/dispose 时停止旧请求与定时器；未配置全局 embedding 时提示并引导到设置页，不提供配置表单或任务触发前自动保存全局表单 | P0 |
 
 ### FR-10 RPC 与检索（0.2.0，预留向量检索）
 
@@ -335,7 +336,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | AC-34 | 在 GUI/TUI 填写 `baseURL/model/apiKey` 保存 | 配置写入 `ctx.storage`（全局），响应/状态不回显 key；无需重启，下一次 semantic/hybrid 搜索（工具与 RPC）使用新配置 |
 | AC-35 | 保存配置后修改/清除 | 修改其他字段且 key 留空保留原 key；“清除 API key”后 `apiKeyConfigured=false`；清除运行时配置回退 `opencode.jsonc` 的 `options.embedding` |
 | AC-36 | 点击“测试连接” | 只发送固定探针文本；成功返回维度/耗时，失败返回脱敏错误；不发记忆正文 |
-| AC-37 | 点击“同步索引”/“强制全量重建” | 启动后台任务，面板显示 running/进度/完成或脱敏错误；同项目重复触发不并发；全量重建所有 chunk 重新 embedding，失败保留旧索引 |
+| AC-37 | 在项目记忆面板「向量索引」点击“同步索引”/“强制全量重建” | 仅作用于当前会话所属项目并启动后台任务，面板显示 running/进度/完成或脱敏错误；同项目重复触发不并发；全量重建所有 chunk 重新 embedding，失败保留旧索引；全局设置页不出现这两个按钮 |
 | AC-38 | 索引状态查询 | 不存在时不创建 `.index/`；存在时显示 chunks/dim/model/是否与当前配置匹配/更新时间；损坏时报告 corrupt 且不自动重建 |
 | AC-39 | 保存新 model/prefix 后 | 状态显示 `matchesConfig=false` / 需要重建；首次搜索自动按 M8 重建或用户手动重建；不混用旧向量 |
 | AC-40 | 检查日志/RPC/状态/索引/记忆文件 | 不出现 API key 明文、query、记忆正文、请求头；索引只含元数据/hash/向量；`apiKeyConfigured` 仅为布尔 |
@@ -379,7 +380,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | D-13 | `/memory-search` 的结果展示方式 | 服务端保留命令但只解析参数并 emit RPC `searchRequested` 事件；TUI 与 Desktop 自动订阅并打开各自只读侧面板调用 `search` RPC。不使用客户端本地重复斜杠命令，也不使用会唤醒模型的 `ctx.session.synthetic` |
 | D-14 | 向量嵌入来源 | 默认关键词检索；用户显式配置 `options.embedding` 或在 GUI/TUI 保存全局运行时配置（`ctx.storage` 优先，`options.embedding` 兜底）后启用外部 OpenAI 兼容 `/embeddings` API；运行时配置可直接填写 API key（明文存宿主插件存储并提示）或 `apiKeyEnv`；`options.embedding` 仍只接受 `apiKeyEnv` |
 | D-15 | 向量索引与检索 | Bun 内置 `bun:sqlite` 单文件 `<记忆根>/.index/memory.db`（普通表 + Float32 BLOB），进程内缓存归一化向量做点积全量扫描；hybrid 用 RRF(k=60)；任何失败降级关键词并置 `degraded=true` |
-| D-16 | 全局 embedding 配置与命令 | 配置全局化并存 `ctx.storage`（`embedding.config`，优先级 storage > options > disabled，保存/清除后立即生效，模块级缓存共享）；`/memory-embedding` 是唯一无参数配置命令，只发 `embeddingRequested` 事件打开面板，不触发模型回合；配置操作全部在 GUI Settings 页 / TUI 面板内完成 |
+| D-16 | 全局 embedding 配置与命令 | 配置全局化并存 `ctx.storage`（`embedding.config`，优先级 storage > options > disabled，保存/清除后立即生效，每次解析直接读取 storage 避免跨项目/重载实例缓存过期）；`/memory-embedding` 是唯一无参数配置命令，只发 `embeddingRequested` 事件打开面板，不触发模型回合；配置操作全部在 GUI Settings 页 / TUI 面板内完成 |
 | D-17 | 手动索引管理 | 异步后台任务 `incremental`/`full`，同项目去重并轮询状态；全量重建锁外 embedding、写锁内校验快照变化并事务替换，失败保留旧索引；索引状态只读检查不创建/不修改索引；`testEmbedding` 只发固定探针 |
 
 ---
