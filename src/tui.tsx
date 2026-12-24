@@ -375,7 +375,7 @@ export default Plugin.define({
           <Show when={state().status === "ready"}>
             <Show when={state().degraded}>
               <text fg={theme.text.feedback.warning.base} wrapMode="word" flexShrink={0}>
-                语义/混合检索尚未启用，已降级为关键词检索
+                语义/混合检索不可用，已降级为关键词检索
               </text>
             </Show>
             <text fg={theme.text.muted} flexShrink={0}>

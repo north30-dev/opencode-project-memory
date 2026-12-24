@@ -25,7 +25,7 @@
   "search.scope.all": "All",
   "search.scope.memory": "Memory",
   "search.scope.daily": "Daily",
-  "search.degraded": "Semantic and hybrid search are not enabled yet; showing keyword results",
+  "search.degraded": "Semantic and hybrid search are unavailable; showing keyword results",
   "search.empty": "No matches",
   "search.results": "{{count}} results",
   "search.queryRequired": "Enter a keyword"

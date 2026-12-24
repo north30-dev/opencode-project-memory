@@ -15,6 +15,7 @@ interface ToolDef {
 
 interface HarnessOptions {
   readonly resolvePaths?: boolean
+  readonly options?: unknown
 }
 
 function createToolHarness(projectDir: string, options: HarnessOptions = {}) {
@@ -23,7 +24,7 @@ function createToolHarness(projectDir: string, options: HarnessOptions = {}) {
   const resolvePaths = options.resolvePaths !== false
 
   const ctx = {
-    options: {},
+    options: options.options ?? {},
     location: resolvePaths
       ? { directory: projectDir, project: { canonical: projectDir } }
       : { directory: "", project: {} },
@@ -186,6 +187,61 @@ describe("memory_search 工具", () => {
         expect(hybrid).toContain("找到 2 条结果")
       } finally {
         cleanup()
+      }
+    })
+  })
+
+  test("配置 options.embedding 后工具 semantic/hybrid 返回非降级结果", async () => {
+    await withTempDir(async (dir) => {
+      await seed(dir)
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(request) {
+          const body = (await request.json()) as { model: string; input: string[] }
+          return Response.json({
+            data: body.input.map((text, index) => ({
+              index,
+              embedding: text.includes("deploy") || text === "上线" ? [1, 0] : [0, 1],
+            })),
+          })
+        },
+      })
+      try {
+        const harness = createToolHarness(dir, {
+          options: {
+            embedding: {
+              baseURL: `http://127.0.0.1:${server.port}/v1`,
+              model: "mock-embed",
+              minScore: 0.2,
+            },
+          },
+        })
+        const cleanup = await plugin.setup(harness.ctx)
+        try {
+          const semantic = await runTool(harness.tools, "search", {
+            query: "上线",
+            mode: "semantic",
+            limit: 10,
+          })
+          expect(semantic).toContain("找到 2 条结果（mode=semantic）")
+          expect(semantic).not.toContain("已降级")
+
+          const hybrid = await runTool(harness.tools, "search", {
+            query: "deploy",
+            mode: "hybrid",
+            limit: 10,
+          })
+          expect(hybrid).toContain("（mode=hybrid）")
+          expect(hybrid).not.toContain("已降级")
+          expect(
+            await Bun.file(join(dir, ".opencode", "memory", ".index", "memory.db")).exists(),
+          ).toBe(true)
+        } finally {
+          cleanup()
+        }
+      } finally {
+        server.stop(true)
       }
     })
   })

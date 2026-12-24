@@ -25,7 +25,7 @@
   "search.scope.all": "全部",
   "search.scope.memory": "长期记忆",
   "search.scope.daily": "每日日志",
-  "search.degraded": "语义/混合检索尚未启用，已降级为关键词检索",
+  "search.degraded": "语义/混合检索不可用，已降级为关键词检索",
   "search.empty": "没有匹配结果",
   "search.results": "{{count}} 条结果",
   "search.queryRequired": "请输入关键词"

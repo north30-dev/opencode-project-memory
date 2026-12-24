@@ -7,7 +7,7 @@ describe("formatSearchResults", () => {
       "没有找到匹配的记忆。",
     )
     expect(formatSearchResults({ mode: "keyword", degraded: true, hits: [] })).toBe(
-      "注意：semantic/hybrid 检索尚未启用，已降级为关键词检索。\n没有找到匹配的记忆。",
+      "注意：语义/混合检索不可用，已降级为关键词检索。\n没有找到匹配的记忆。",
     )
   })
 
@@ -74,7 +74,7 @@ describe("formatSearchResults", () => {
         },
       ],
     })
-    expect(text.startsWith("注意：semantic/hybrid 检索尚未启用")).toBe(true)
+    expect(text.startsWith("注意：语义/混合检索不可用")).toBe(true)
     expect(text).toContain("找到 1 条结果（mode=keyword）：")
     expect(text).toContain("1. /repo/MEMORY.md:1")
   })

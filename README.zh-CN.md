@@ -9,9 +9,9 @@
 为 [OpenCode](https://opencode.ai) 提供**项目级、文件化、本地优先**的长期记忆。插件全局安装一次，每个项目都在自己的仓库里用纯 Markdown 文件维护记忆。
 
 - **可读可改**：记忆就是两个 Markdown 文件，不是不透明的数据库。
-- **本地私有**：零运行时依赖、零网络请求、不启动子进程。
+- **本地私有（默认）**：零运行时依赖、默认零网络请求、不启动子进程；仅当你显式配置外部 embedding API 时才会发起向量化请求。
 - **节省缓存**：`MEMORY.md` 每个会话只注入一次，文本逐字节稳定。
-- **桌面端 GUI 与 TUI 面板**：只读侧面板，可浏览长期记忆与每日日志并按关键词搜索；`/memory-search` 直接打开面板，不触发模型回合。
+- **桌面端 GUI 与 TUI 面板**：只读侧面板，可浏览长期记忆与每日日志并按关键词/语义/混合模式搜索；`/memory-search` 直接打开面板，不触发模型回合。
 
 > 本项目**不是** npm 上的 `opencode-project-memory`。那是一个 V1 时代的旧包，无法在 OpenCode 2.x 上运行，与本项目无关。
 
@@ -20,13 +20,15 @@
 ```text
 <项目根>/.opencode/memory/
 ├── MEMORY.md              # 长期记忆，会话启动时注入
-└── daily/
-    └── YYYY-MM-DD.md      # 每日日志，按需读取，不注入
+├── daily/
+│   └── YYYY-MM-DD.md      # 每日日志，按需读取，不注入
+└── .index/
+    └── memory.db          # 可选向量索引（派生缓存，首次 semantic/hybrid 搜索时创建）
 ```
 
 - **`MEMORY.md`**：跨会话仍然成立的约定、架构决策、踩过的坑与用户偏好。会话创建时会把全文写入会话级 instructions，不设字符预算，不做 digest，也不截断。
 - **`daily/YYYY-MM-DD.md`**：当天做了什么、为什么这么改。只追加、不注入，需要时由 AI 用内置 Read 工具读取。
-- 记忆目录应当**不进 Git**。请把 `.opencode/memory/`（或 `.opencode/`）加入 `.gitignore`，`/memory-init` 会自动检查并提示。记忆不会被上传到任何服务。
+- 记忆目录应当**不进 Git**。请把 `.opencode/memory/`（或 `.opencode/`）加入 `.gitignore`，`/memory-init` 会自动检查并提示。默认仅用关键词检索时不会上传任何内容；如果配置了 `options.embedding`，记忆片段与查询会发送到你配置的 API，向量索引是派生缓存（包含向量化后的记忆信息），可随时删除重建。
 
 ## 环境要求
 
@@ -104,7 +106,7 @@
 | 名称                         | 说明                                                                                                                                                                                                                                                                                                                                           |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `memory_append`              | 向当天日志追加 `- HH:MM — ...` 条目（可选 `date`，格式 `YYYY-MM-DD`，不能是未来日期）。传入 `target="memory"` 会被明确拒绝，并提示改用 Edit。                                                                                                                                                                                                  |
-| `memory_search`              | 按关键词搜索 `MEMORY.md` 与每日日志；支持 `mode`（`keyword`/`semantic`/`hybrid`）、`scope`（`all`/`memory`/`daily`）、必填 `limit`（正整数，上限 50）。返回路径、行号范围、标题/日期与片段；`semantic`/`hybrid` 会降级为关键词检索并给出说明。                                                                                                 |
+| `memory_search`              | 搜索 `MEMORY.md` 与每日日志；支持 `mode`（`keyword`/`semantic`/`hybrid`）、`scope`（`all`/`memory`/`daily`）、必填 `limit`（正整数，上限 50）。返回路径、行号范围、标题/日期与片段。配置 `options.embedding` 后 `semantic`/`hybrid` 可用；未配置或失败时降级为关键词检索并给出说明（`degraded: true`）。                                       |
 | `/memory-init`               | 幂等创建 `MEMORY.md`、当天日志，并检查 `.gitignore`。                                                                                                                                                                                                                                                                                          |
 | `/memory-consolidate [days]` | 读取最近 N 天日志（默认 7，上限 90），让当前模型用 Edit 合并去重后改写 `MEMORY.md`。                                                                                                                                                                                                                                                           |
 | `/memory-search [query]`     | 支持 `--scope=all\|memory\|daily`、`--mode=keyword\|semantic\|hybrid`；用户搜索不限制返回条数（不接受 `--limit`）。服务端只解析参数并发送 RPC `searchRequested` 事件；TUI 或 Desktop 面板自动打开、预填查询与参数并调用 `search` RPC，不调用 `synthetic`、不触发模型回合。不带关键词时打开交互式搜索框并预设选项；非法参数会在面板中显示错误。 |
@@ -118,7 +120,7 @@ OpenCode Desktop 2.6.x 可以加载插件提供的只读 **项目记忆** 面板
 - 通过左侧边栏的 **记忆** 入口、**打开项目记忆** 命令（`project-memory.open`），或在会话中执行 `/memory-search` 打开（插件订阅 `rpc.project-memory.searchRequested`，自动打开该会话的面板并预填查询、模式与范围；不带关键词执行时切到搜索页、清空输入框并预设选项等待输入）。
 - **长期记忆** 标签展示 `MEMORY.md` 全文与字符数。
 - **每日日志** 标签列出每日文件及条目数，并渲染选中的日期。
-- **搜索** 标签通过服务端按关键词检索长期记忆与每日日志，展示路径、行号范围与片段。`keyword` 模式可用；请求 `semantic` 或 `hybrid` 时目前会降级为关键词结果并显示提示（`degraded: true`）。
+- **搜索** 标签通过服务端检索长期记忆与每日日志，展示路径、行号范围与片段。`keyword` 默认可用；`semantic`/`hybrid` 在配置 `options.embedding` 后使用外部 embedding API，未配置或不可用时降级为关键词结果并显示提示（`degraded: true`）。
 - GUI 是薄视图：全部数据经服务端 RPC `project-memory`（`overview`、`readDaily`、`search`）获取。GUI 只申请 `server-rpc` 能力，不会直接读取工作区文件、访问进程或发起网络请求。
 - GUI 由 Desktop 从 OpenCode 服务端拉取，客户端无需构建或复制文件。0.2.0 的 GUI 不包含写入操作。
 - 界面文案提供英文与简体中文。
@@ -136,6 +138,54 @@ OpenCode Desktop 2.6.x 可以加载插件提供的只读 **项目记忆** 面板
 | `autoGitignore` | boolean | `false` | 为 `true` 时，`/memory-init` 会在 `.gitignore` 缺失时自动追加 `.opencode/memory/`；为 `false` 时只提示。 |
 
 不提供注入预算或注入模式选项：会话启动时始终注入 `MEMORY.md` 全文。要关闭插件，请使用 `"-project.memory"`。
+
+### 可选向量检索（`embedding`）
+
+关键词检索始终本地可用且默认启用。语义与混合检索需显式配置，使用外部 OpenAI 兼容的 `POST {baseURL}/embeddings` 接口：
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "@north30-dev/opencode-project-memory",
+      "options": {
+        "embedding": {
+          "baseURL": "https://api.example.com/v1",
+          "model": "text-embedding-3-small",
+          "apiKeyEnv": "MY_EMBEDDING_API_KEY",
+          "batchSize": 32,
+          "timeoutMs": 30000,
+          "maxRetries": 1,
+          "queryPrefix": "",
+          "passagePrefix": "",
+          "minScore": 0.2,
+        },
+      },
+    },
+  ],
+}
+```
+
+| 字段            | 必填 | 默认    | 说明                                                                                                     |
+| --------------- | ---- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `baseURL`       | 是   | —       | OpenAI 兼容 API 根地址（`http://` 或 `https://`），实际请求 `{baseURL}/embeddings`；支持本地服务。       |
+| `model`         | 是   | —       | embedding 模型名。                                                                                       |
+| `apiKeyEnv`     | 否   | —       | 存放 API key 的环境变量名；不接受在配置里写明文 key；未设置时不发送 `Authorization` 头（本地服务可用）。 |
+| `batchSize`     | 否   | `32`    | 单次 `/embeddings` 请求最大文本条数。                                                                    |
+| `timeoutMs`     | 否   | `30000` | 单次请求超时（毫秒，`AbortController`）。                                                                |
+| `maxRetries`    | 否   | `1`     | 网络错误、超时、HTTP 429/5xx 的重试次数；其他 4xx 不重试。                                               |
+| `queryPrefix`   | 否   | `""`    | 查询文本前缀（如 e5 的 `query: `），参与索引指纹。                                                       |
+| `passagePrefix` | 否   | `""`    | 记忆 chunk 前缀（如 `passage: `），参与索引指纹与 `content_hash`。                                       |
+| `minScore`      | 否   | `0.2`   | `semantic` 最低余弦分数；`hybrid` 只过滤语义候选，关键词命中始终保留；范围 `[-1, 1]`。                   |
+
+工作方式：
+
+- 索引存放在 `<记忆根>/.index/memory.db`，使用 Bun 内置 `bun:sqlite`（普通表 + Float32 BLOB 向量，不新增 npm 依赖）。首次 `semantic`/`hybrid` 搜索时按需创建并增量同步，只有新增/变化的 chunk 才会调用 embedding API。
+- 更换 `model`、`dim`、`queryPrefix`、`passagePrefix` 或分块版本会使指纹失效并重建索引，不会混用不同模型的向量。
+- `hybrid` 用 RRF（`k = 60`）融合关键词与语义排名，按 chunk ID 去重。
+- 未配置/配置非法、API key 环境变量为空、API 失败/超时、响应维度不一致或索引损坏时，自动降级为关键词检索（`mode="keyword"`、`degraded=true`），搜索不报错。
+- 索引只保存 chunk 定位元数据、`content_hash` 与向量，不保存 chunk 正文；可随时删除 `.index/` 强制重建。损坏的数据库会重命名为 `memory.db.corrupt-<timestamp>` 保留现场后重建。
+- **隐私**：启用 `embedding` 后，记忆 chunk 文本（可带前缀/日期）与查询文本会发送到你配置的 `baseURL`。API key 只从 `apiKeyEnv` 指定环境变量读取，不写日志、不返回 RPC/GUI/TUI、不写入索引；日志不打印密钥、query、记忆正文与请求头。
 
 可选的调试日志：
 
@@ -156,7 +206,8 @@ OpenCode Desktop 2.6.x 可以加载插件提供的只读 **项目记忆** 面板
 
 ## 安全与隐私
 
-- 零运行时依赖（`@opencode/plugin` 仅作为类型检查用的 devDependency），零网络请求，零子进程。
+- 零运行时依赖（`@opencode/plugin` 仅作为类型检查用的 devDependency），零子进程，默认零网络请求。仅当显式配置 `options.embedding` 时，插件才向配置的 `baseURL` 发起 `POST /embeddings`；GUI/TUI 代码不发起网络调用。
+- 向量索引位于记忆根下的 `.index/memory.db`，是派生缓存；启用外部 embedding 会把记忆片段与查询发送到所配置的 API，API key 只从环境变量读取，不写日志也不存入索引。
 - 只读写项目记忆根下的文件，不接受任意路径参数。
 - 写入只能是追加或原子写（`tmp` + rename）；插件不删除文件，`/memory-init` 不覆盖已有文件。
 - 记忆文件可能来自不可信来源。注入内容会包裹在 `<memory-context data-only="true">` 中，但模型仍可能受到提示注入影响；请不要盲目执行记忆文件中的指令。
@@ -182,10 +233,10 @@ node scripts/check-gui-bundle.mjs
 
 ## 路线图
 
-- **0.2.0**：只读桌面端 GUI 与 TUI 面板、`/memory-search` RPC 事件桥接与本地关键词检索（当前开发线；等待向量检索完成后统一发布）。
-- **后续版本**：基于预留的 `SearchProvider` / `EmbeddingProvider` 接口实现语义与混合检索（可选 `<记忆根>/.index/` 缓存），以及 GUI 内的写入操作。
+- **0.2.0**：只读桌面端 GUI 与 TUI 面板、`/memory-search` RPC 事件桥接、本地关键词检索，以及基于 OpenAI 兼容 embedding API 与 `bun:sqlite` 向量索引的可选语义/混合检索（当前开发线；等待用户验收后统一发布）。
+- **后续版本**：本地 ONNX/transformers.js 嵌入选项，以及 GUI 内的写入操作。
 
-0.2.0 不会创建 `.index/`，不会引入嵌入模型，也不会发起网络请求。
+默认情况下 0.2.0 不会创建 `.index/`、不会打包嵌入模型、不会发起网络请求；只有配置了 `options.embedding` 并使用 semantic/hybrid 检索时才会创建索引。
 
 ## 参与贡献
 

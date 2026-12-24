@@ -4,6 +4,8 @@ import { describe, expect, test } from "bun:test"
 import type { Plugin } from "@opencode/plugin"
 import plugin from "../src/index.ts"
 import { memoryPathsForRoot } from "../src/memory/paths.ts"
+import type { EmbeddingProvider } from "../src/memory/search/types.ts"
+import type { EmbeddingOptions } from "../src/options.ts"
 import { registerMemoryRpc } from "../src/rpc.ts"
 import { withTempDir } from "./support/temp.ts"
 
@@ -273,6 +275,61 @@ describe("registerMemoryRpc", () => {
       expect(semantic.mode).toBe("keyword")
       expect(semantic.degraded).toBe(true)
       expect(semantic.hits).toHaveLength(2)
+    })
+  })
+
+  test("search 在注入 embedding provider 时返回 semantic/hybrid 结果（schema 不变）", async () => {
+    await withTempDir(async (dir) => {
+      await seed(dir)
+      const harness = createHarness(dir)
+      const embedding: EmbeddingOptions = {
+        baseURL: "http://127.0.0.1:9/v1",
+        model: "fake-model",
+        batchSize: 32,
+        timeoutMs: 1000,
+        maxRetries: 1,
+        queryPrefix: "",
+        passagePrefix: "",
+        minScore: 0.2,
+      }
+      const provider: EmbeddingProvider = {
+        id: "fake",
+        model: "fake-model",
+        async embed(texts) {
+          return texts.map((text) => (text.includes("deploy") || text === "上线" ? [1, 0] : [0, 1]))
+        },
+      }
+      await registerMemoryRpc(harness.ctx, async () => memoryPathsForRoot(dir), {
+        embedding,
+        embeddingProvider: provider,
+      })
+
+      const semantic = (await harness
+        .handlers()
+        .search?.({ sessionID: "s1", query: "上线", mode: "semantic" }, callContext())) as {
+        mode: string
+        degraded: boolean
+        hits: Array<{ source: string; path: string; lines: number[]; snippet: string }>
+      }
+      expect(semantic.mode).toBe("semantic")
+      expect(semantic.degraded).toBe(false)
+      expect(semantic.hits).toHaveLength(2)
+      expect(semantic.hits.every((hit) => hit.source === "semantic")).toBe(true)
+      expect(semantic.hits[0]?.path).toContain(dir)
+      expect(Array.isArray(semantic.hits[0]?.lines)).toBe(true)
+      expect(typeof semantic.hits[0]?.snippet).toBe("string")
+
+      const hybrid = (await harness
+        .handlers()
+        .search?.({ sessionID: "s1", query: "deploy", mode: "hybrid" }, callContext())) as {
+        mode: string
+        degraded: boolean
+        hits: Array<{ source: string }>
+      }
+      expect(hybrid.mode).toBe("hybrid")
+      expect(hybrid.degraded).toBe(false)
+      expect(hybrid.hits.length).toBeGreaterThan(0)
+      expect(hybrid.hits.every((hit) => hit.source === "hybrid")).toBe(true)
     })
   })
 

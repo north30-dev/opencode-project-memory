@@ -7,7 +7,9 @@
 ### Added
 
 - 服务端 RPC 接口（导出 `./rpc`，RPC id `project-memory`）：`overview`（长期记忆与 daily 列表）、`readDaily`（按 `YYYY-MM-DD` 读取日志）、`search`（关键词检索并返回路径、行号与片段）；所有调用携带 `{ directory }` 作用域。
-- 检索层 `src/memory/search/`：`SearchProvider` / `EmbeddingProvider` 接口预留，分块规则（`MEMORY.md` 按 `##`、daily 按 `- HH:MM — ` 条目）与 `KeywordProvider`；`semantic`/`hybrid` 请求降级为关键词检索并返回 `degraded: true`。
+- 检索层 `src/memory/search/`：`SearchProvider` / `EmbeddingProvider` 接口，分块规则（`MEMORY.md` 按 `##`、daily 按 `- HH:MM — ` 条目）与 `KeywordProvider`。
+- 向量检索（M8，显式 opt-in）：`options.embedding` 配置外部 OpenAI 兼容 embedding API（批处理、超时、重试、响应校验、错误脱敏）；`bun:sqlite` 索引 `<记忆根>/.index/memory.db`（meta 指纹 + Float32 BLOB，增量同步、事务、进程内缓存、互斥队列、损坏备份重建）；`semantic` 余弦全量扫描与 `hybrid` RRF(k=60) 融合；未配置/密钥缺失/网络/超时/维度/索引失败自动降级关键词并返回 `degraded: true`；`memory_search` 工具与 RPC `search` 的输入/输出 schema 保持不变。
+- 向量检索测试：`test/embedding.test.ts`、`test/vector-index.test.ts`、`test/vector-search.test.ts`、`test/hybrid.test.ts`、`test/static.test.ts`，以及 `search`/`rpc`/`tool`/`options`/`chunk` 测试扩展；CI 网络调用检查排除 `src/memory/search/embedding.ts` 并覆盖 `http`/`net` 导入。
 - `memory_search` 工具：按关键词检索长期记忆与 daily 日志，支持 `scope`、`mode`、`limit`（**必填**正整数，上限 50；仅 AI 工具调用传数量限制）。
 - `/memory-search [关键词]` 命令：支持 `--scope=all|memory|daily`、`--mode=keyword|semantic|hybrid`；用户搜索不限制条数（`--limit` 被拒绝，limit 仅用于 AI 的 `memory_search` 工具且必填）；通过服务端 RPC `searchRequested` 事件桥接客户端打开搜索面板。无关键词时打开交互式搜索框并预设选项，不再显示用法错误。
 - RPC `project-memory` 新增 `searchRequested` 事件（对象数据，携带 `sessionID`、解析后的查询参数或 `error`），`registerMemoryRpc` 暴露 `events.emit` 供命令发送。
@@ -23,6 +25,9 @@
 - Desktop GUI 自动订阅 `rpc.project-memory.searchRequested` 事件：预设搜索框与 `mode`/`scope` 并打开事件所属会话的面板；空查询停在可编辑搜索页等待输入，错误事件直接展示，仍只使用 `server-rpc`。
 - 新增 `tsconfig.tui.json` 类型检查并接入 `npm run check` 与 CI。
 - 源码统一使用中文注释约定。
+- 降级提示文案更新为「语义/混合检索不可用，已降级为关键词检索」（GUI 中英文 locale、TUI、工具结果格式化）。
+- `memory_search` 工具描述与 `src/rpc.ts` 注释同步说明 `semantic`/`hybrid` 需配置 embedding；RPC schema 不变。
+- README（中英文）补充 `options.embedding` 配置、索引位置/删除重建、隐私说明与路线图；需求/设计文档升至 v1.5 并修订 NFR-1/2、FR-10.6/10.11/10.12、D-8 与 AC-24~32。
 
 ### Fixed
 

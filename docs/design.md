@@ -2,11 +2,11 @@
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | v1.4 |
-| 日期 | 2026-12-22 |
-| 状态 | 0.1.0 已实现；0.2.0（Desktop GUI + TUI 面板 + 关键词检索 + 搜索事件桥接）已实现并完成 AC-13~23 实测，待 M8 向量检索后统一发布 |
-| 目标版本 | 0.2.0（GUI + TUI + 关键词检索）；后续版本（向量检索） |
-| 关联文档 | [需求文档](./requirements.md) |
+| 文档版本 | v1.5 |
+| 日期 | 2026-12-24 |
+| 状态 | 0.1.0 已实现；0.2.0（Desktop GUI + TUI 面板 + 关键词检索 + M8 向量检索）已实现并通过自动化测试与本地 mock 验证，待用户验收后统一发布 |
+| 目标版本 | 0.2.0（GUI + TUI + 关键词检索 + 向量检索） |
+| 关联文档 | [需求文档](./requirements.md)、[M8 向量检索方案](./m8-vector-search-plan.md) |
 
 > 本文档描述"怎么实现"。需求编号（FR/NFR/AC）引用自 `requirements.md`。
 
@@ -50,7 +50,8 @@
         <项目根>/.opencode/memory/
         ├── MEMORY.md
         ├── daily/YYYY-MM-DD.md
-        └── .index/            # 仅向量阶段创建，派生缓存
+        └── .index/            # 向量索引（派生缓存，首次 semantic/hybrid 时创建）
+            └── memory.db      # bun:sqlite：meta + chunks（Float32 BLOB）
 ```
 
 ### 1.2 数据流
@@ -68,9 +69,15 @@ AI 决定改长期记忆 ──▶ 内置 Edit 工具 ──▶ MEMORY.md ──
         └─▶ Desktop：Server.OnEvent → 控制器预设查询/参数/错误 → OpenPanel → RpcAsync search
                                    │
 GUI/TUI 面板 ──▶ RPC search("project-memory", ...) ──▶ 服务端解析会话项目根
-        ──▶ 读 MEMORY.md / daily ──▶ 分块 + 检索 ──▶ hits[] ──▶ 面板渲染
+        ──▶ keyword：读 MEMORY.md / daily → 分块 + 关键词打分
+        ──▶ semantic/hybrid（已配置 embedding）：
+              读取全量 chunks → 增量同步 .index/memory.db（仅变化 chunk 调 /embeddings）
+              → 按 scope 过滤 → embed(query) → 余弦全量扫描 / RRF(k=60) 融合
+        ──▶ 未配置或任一失败 → 关键词降级（mode=keyword, degraded=true）
+        ──▶ hits[] ──▶ 面板渲染
 
 说明：服务端命令不再调用 ctx.session.synthetic / prompt，因此不会触发模型回合。
+外部网络只在显式配置 options.embedding 后访问所配置的 baseURL `/embeddings`。
 ```
 
 ### 1.3 与 OpenCode 其他机制的关系
@@ -130,6 +137,9 @@ Windows Desktop（或 Web）
 | D14 | 索引放 `<记忆根>/.index/` | 随项目隔离、天然被 gitignore、符合 FR-1.5 的写入范围；可随时删除重建 | 会多一个派生目录（文档需说明） |
 | D15 | `/memory-search` 走 RPC 事件桥接 | 服务端保留单一命令入口，命令只解析并发 `searchRequested` 事件；TUI/Desktop 订阅后打开原生侧面板并调用 `search` RPC；不调用 `synthetic`，避免 OpenCode 2.6.6 默认 `resume: true` 唤醒模型回合 | 只对在线订阅者投递、不重放；客户端各自维护事件处理与竞态 |
 | D16 | TUI 面板使用宿主 Solid/OpenTUI | TUI 插件 API 本身就是 Solid/OpenTUI JSX；宿主提供 `@opentui/*` 与 `solid-js`，本包仅用可选 peer/devDependency，保持零运行时 `dependencies` | 需要单独的 `tsconfig.tui.json`；真实 TUI 交互需在宿主实测 |
+| D17 | 嵌入来源：外部 OpenAI 兼容 API（显式 opt-in） | 默认关键词完全本地；用户配置 `options.embedding` 后启用外部 `/embeddings`；不打包本地模型、不复用 OpenCode provider；API key 只从环境变量读取 | 用户需自行提供 embedding 服务；启用后记忆片段与查询会发送到该 API |
+| D18 | 向量索引：`bun:sqlite` 普通表 + Float32 BLOB | Bun 内置模块保持零 npm 依赖；单文件随项目隔离且天然被 gitignore；进程内缓存归一化向量做点积全量扫描，500–2000 chunks 足够快 | 不存正文，需按 chunk 定位回读源文件；50k chunks 以上再评估 ANN |
+| D19 | 混合融合与降级 | 关键词与语义排名用 RRF(k=60) 融合去重，`source="hybrid"`，关键词命中始终保留；任何向量失败回退关键词并置 `degraded=true` | 语义结果可能为空但关键词仍可用 |
 
 ---
 
@@ -197,11 +207,15 @@ src/
 │   ├── store.ts        # ensureDir / readFileSafe / appendDaily / writeAtomic
 │   ├── date.ts         # todayLocal / shiftLocalDays / isValidDate / assertDateAllowed / assertReadableDate
 │   └── search/
-│       ├── chunk.ts    # MEMORY.md / daily → MemoryChunk[]
-│       ├── types.ts    # SearchProvider / SearchHit / IndexStore
-│       ├── keyword.ts  # KeywordProvider（0.2.0）
+│       ├── chunk.ts    # MEMORY.md / daily → MemoryChunk[]；embeddingText/contentHash
+│       ├── types.ts    # SearchProvider / EmbeddingProvider / SearchHit 等共享类型
+│       ├── keyword.ts  # KeywordProvider（始终可用）
+│       ├── embedding.ts# OpenAI 兼容 EmbeddingProvider（批处理/超时/重试/响应校验）
+│       ├── vector-index.ts # bun:sqlite 索引：增量同步/事务/缓存/损坏恢复
+│       ├── vector.ts   # 归一化/点积/语义检索纯函数 + VectorProvider
+│       ├── hybrid.ts   # RRF(k=60) 融合 + HybridProvider
 │       ├── format.ts   # AI 工具结果格式化（路径/行号/标题/片段/降级说明）
-│       └── index.ts    # 选择 provider、降级与排序
+│       └── index.ts    # 按 mode 调度 keyword/semantic/hybrid 与降级
 ├── commands/
 │   ├── init.ts         # /memory-init
 │   ├── consolidate.ts  # /memory-consolidate
@@ -564,9 +578,15 @@ export interface SearchProvider {
   readonly id: "keyword" | "semantic" | "hybrid"
   search(chunks: readonly MemoryChunk[], query: string, limit?: number): Promise<SearchHit[]>
 }
+
+export interface EmbeddingProvider {
+  readonly id: string
+  readonly model: string
+  embed(texts: readonly string[]): Promise<number[][]>
+}
 ```
 
-分块规则（0.2.0 固定，后续向量阶段复用）：
+分块规则（固定，关键词与向量共用）：
 
 | 来源 | 分块 | 保留字段 |
 |---|---|---|
@@ -581,26 +601,40 @@ export interface SearchProvider {
 4. `snippet` 取块内命中行前后各一行（daily 每条即一块，因此 snippet 就是该条目行）；`lines` 为分块行号范围；
 5. `limit` 仅用于 AI 工具 `memory_search`（必填、上限 50）与检索层上限（100）；用户 RPC 搜索不传 `limit`，返回全部命中。
 
-选择与降级（与 FR-10.6 / AC-16 一致：请求 semantic/hybrid 时返回**关键词结果**并置 `degraded: true`）：
+调度与降级（`src/memory/search/index.ts`）：
 
 ```ts
+export interface SearchDependencies {
+  readonly embedding?: EmbeddingOptions
+  readonly embeddingProvider?: EmbeddingProvider // 测试注入假实现
+}
 export async function searchMemory(
   paths: MemoryPaths,
   request: SearchRequest,
-): Promise<SearchOutput> {
-  const requested = request.mode ?? "keyword"
-  const chunks = await loadChunks(paths, request.scope ?? "all")
-  const hits = await keywordProvider.search(chunks, request.query, resolveLimit(request.limit))
-  return { mode: "keyword", degraded: requested !== "keyword", hits }
-}
+  deps: SearchDependencies = {},
+): Promise<SearchOutput>
 ```
 
-向量阶段（预留，不在 0.2.0 实现）：
+1. `keyword`：`loadChunks(paths, scope)` + `keywordProvider`，不建索引、不调用 embedding；
+2. `semantic`/`hybrid`：
+   - 无 `deps.embedding` → 直接关键词降级（`mode="keyword"`、`degraded=true`）；
+   - 否则 `loadChunks(paths, "all")` → `syncVectorIndex`（按需创建/增量同步 `<记忆根>/.index/memory.db`）→ 按 scope 过滤参与打分的 chunks → `embed(queryPrefix + query)` → 归一化；
+   - `semantic`：对 scope chunks 做归一化点积全量扫描，过滤 `score < minScore`，按分数降序 + 与关键词一致的 tie-break（较新 daily → 路径 → 行号 → chunkID）；
+   - `hybrid`：`keywordSearch(scopeChunks, query)` + 语义候选（应用 `minScore`）→ `rrfFuse`（`k=60`，按 `chunkID` 去重，关键词命中始终保留，snippet 优先关键词，`source="hybrid"`）；
+   - 成功返回 `mode=requested, degraded=false`；任一异常（配置/密钥/网络/超时/解析/维度/索引）记录不含密钥与正文的日志后回退关键词，返回 `mode="keyword", degraded=true`；
+3. `limit` 未提供不限制（GUI/TUI/RPC 用户搜索），AI 工具必填并截断到上限 50（检索层上限 100）。
 
-- 新增 `EmbeddingProvider`（本地 ONNX 或外部 API，届时决策）与 `VectorProvider`；
-- 索引存 `<记忆根>/.index/`：`schemaVersion`、`embeddingModel`、`chunkStrategyVersion`、每文件 `hash`；
-- `HybridProvider` 用 RRF 融合关键词与向量分数；
-- `keyword` 始终可用，索引缺失/损坏/模型不匹配时自动降级并置 `degraded: true`。
+向量索引（`vector-index.ts`）：
+
+- 位置 `<记忆根>/.index/memory.db`，`bun:sqlite` 打开并设置 `busy_timeout=5000`、`journal_mode=WAL`、`synchronous=NORMAL`；
+- 表：`meta(key, value)` 与 `chunks(chunk_id, path, start_line, end_line, heading, date, content_hash, vector BLOB, updated_at)` + `idx_chunks_path`；
+- meta 键：`version=1`、`provider=openai-compatible`、`model`、`dim`、`chunker=1`、`passage_prefix`、`query_prefix`；任一不一致或 `dim` 缺失/变化视为失效，在写事务中清空重建，禁止混用不同模型/维度向量；
+- embedding 输入：MEMORY chunk 为 `passagePrefix + chunk.text`，daily 为 `passagePrefix + date + "\n" + chunk.text`；`content_hash = sha256(输入文本)`；查询为 `queryPrefix + query`；
+- 增量同步：复用 hash 相同且 BLOB 长度正确的行（位置变化只更新元数据），新增/变化/损坏 BLOB 批量 embedding，过期行删除；embedding 与校验全部成功后才开启写事务，失败不改动旧索引；维度变化清空后重算全部 chunks；
+- 并发：同一 dbPath 进程级 Promise 互斥队列串行同步/写入；写事务内不等待网络；
+- 缓存：进程级 `Map<dbPath, { signature, configKey, vectors }>`，`signature` 为 db + `-wal` 文件的 mtime/size，写入或外部变化后失效并重新加载；
+- 损坏恢复：打开/查询出现 SQLite 损坏/格式错误时关闭连接，把 `memory.db`（及 WAL/SHM）重命名为 `memory.db.corrupt-<timestamp>` 保留现场，再重建；单行 BLOB 长度/数值损坏则删除并重新 embedding；
+- 索引只存定位元数据、hash 与归一化 Float32 BLOB，不存 chunk 正文、query 或 API key。
 
 ### 4.8 `gui/`
 
@@ -847,8 +881,8 @@ cleanup() → abort 订阅并清空所有缓存
 | 操作 | 成本 |
 |---|---|
 | 打开面板 | 1 次 `overview`：读 `MEMORY.md` 全文 + 列 daily 目录并读取各 daily 文件以统计条目数（daily 按日期倒序返回） |
-| 搜索 | 读相关文件 + 分块 + 关键词打分；记忆总量千字级，毫秒级 |
-| 缓存 | GUI 内只缓存上一次结果；服务端不缓存 chunk（0.2.0），避免失效问题 |
+| 搜索 | keyword：读相关文件 + 分块 + 关键词打分（毫秒级）；semantic/hybrid：读全量 chunks 增量同步索引，仅变化 chunk 调 embedding；查询 embed + 缓存内点积全量扫描（10k×768 点积约 9ms，SQLite 读取约 108ms） |
+| 缓存 | GUI 内只缓存上一次结果；服务端进程级缓存向量（按 db+wal 文件签名与配置指纹失效）；索引按需在首次 semantic/hybrid 时构建，`setup()` 不扫描 daily、不建索引 |
 
 ---
 
@@ -860,12 +894,23 @@ cleanup() → abort 订阅并清空所有缓存
 {
   "plugins": [
     {
-      "package": "opencode-project-memory",
+      "package": "@north30-dev/opencode-project-memory",
       "options": {
-        "autoGitignore": false
-      }
-    }
-  ]
+        "autoGitignore": false,
+        "embedding": {
+          "baseURL": "https://api.example.com/v1",
+          "model": "text-embedding-3-small",
+          "apiKeyEnv": "MY_EMBEDDING_API_KEY",
+          "batchSize": 32,
+          "timeoutMs": 30000,
+          "maxRetries": 1,
+          "queryPrefix": "",
+          "passagePrefix": "",
+          "minScore": 0.2,
+        },
+      },
+    },
+  ],
 }
 ```
 
@@ -874,10 +919,20 @@ cleanup() → abort 订阅并清空所有缓存
 | 字段 | 类型 | 默认 | 校验 |
 |---|---|---|---|
 | `autoGitignore` | boolean | false | 非布尔回落 false |
+| `embedding` | object | 禁用 | 非对象或 `baseURL`/`model` 非法时禁用向量检索；不影响其他选项 |
+| `embedding.baseURL` | string | — | 必填；允许 http(s)，去尾部斜杠，必须以 `http://`/`https://` 开头且无空白 |
+| `embedding.model` | string | — | 必填；非空（trim 后） |
+| `embedding.apiKeyEnv` | string | undefined | 可选；环境变量名；未设置则不发 `Authorization` 头；运行时变量缺失/为空视为 provider 不可用并降级关键词 |
+| `embedding.batchSize` | number | 32 | 正整数（向下取整）；非法/`<=0` 回落默认 |
+| `embedding.timeoutMs` | number | 30000 | 正整数毫秒；非法/`<=0` 回落默认 |
+| `embedding.maxRetries` | number | 1 | 正整数；非法/`<=0` 回落默认；对网络错误/超时/429/5xx 生效，4xx（除 429）不重试 |
+| `embedding.queryPrefix` | string | `""` | 查询文本前缀，参与 meta 指纹 |
+| `embedding.passagePrefix` | string | `""` | chunk 前缀，参与 meta 指纹与 `content_hash` |
+| `embedding.minScore` | number | 0.2 | 非有限数回落默认；限制在 `[-1, 1]`；semantic 过滤阈值，hybrid 只过滤语义候选 |
 
 注入不提供预算/模式开关：会话启动时始终注入 `MEMORY.md` 全文；需要关闭插件时使用 `"-project.memory"`。
 
-GUI 与检索在 0.2.0 不新增配置项。后续向量阶段再增加（例如 `search.mode`、`search.embedding`），届时按 FR-6.2 的规则回落到默认值。
+隐私提示：配置 `options.embedding` 后，记忆 chunk 文本（带前缀与日期）与查询文本会发送到所配置的 `baseURL`；API key 只从 `apiKeyEnv` 指定的环境变量读取，不写日志、不返回 GUI/TUI、不写入索引。索引文件 `.index/memory.db` 是派生缓存，包含向量化后的记忆信息，可随时删除重建。
 
 ### 6.3 环境变量（可选，P2）
 
@@ -911,7 +966,15 @@ GUI 与检索在 0.2.0 不新增配置项。后续向量阶段再增加（例如
 | TUI 收到非当前会话/非当前 location 的搜索事件 | 直接忽略并保留当前面板内容；Desktop 暂存事件并用 `Layout.OpenPanel(..., { sessionId })` 打开目标会话后再应用 |
 | 搜索事件重复/快速连续到达 | 客户端控制器递增请求序号，旧响应丢弃；Desktop 切换会话时丢弃不属于新会话的暂存事件 |
 | 搜索时 daily 目录不存在 | 返回空 hits，`degraded=false`，不报错 |
-| 请求 `semantic`/`hybrid` 但索引未启用 | 降级关键词，`degraded=true`，附 `mode="keyword"` |
+| 请求 `semantic`/`hybrid` 但未配置 embedding | 降级关键词，`degraded=true`，附 `mode="keyword"`，不创建 `.index/` |
+| embedding 配置非法（baseURL/model） | 插件加载时 warn 并禁用向量检索；其他功能与关键词检索正常 |
+| embedding API key 环境变量缺失/为空 | 请求时 warn（只含变量名），降级关键词，不泄露密钥 |
+| embedding 网络错误/超时/429/5xx/4xx/响应格式错误/维度不一致 | 按 `maxRetries` 重试可重试错误后失败；本次搜索降级关键词，`degraded=true`，不阻塞不抛错；错误文案只含状态码/类别 |
+| 向量索引文件损坏 | 重命名为 `memory.db.corrupt-<timestamp>` 保留现场后重建；重建失败本次降级关键词 |
+| 单行向量 BLOB 损坏/长度不符 | 该 chunk 重新 embedding；零向量 chunk 跳过并 warn |
+| 模型/维度/prefix/分块版本变化 | meta 指纹不一致或维度变化 → 清空 chunks 并在事务中重建，不混用旧向量 |
+| embedding 失败时已有索引 | embedding 在写事务前完成；失败不改动旧索引与 meta |
+| 并发同步同一项目索引 | 进程级互斥队列串行，同一时刻只有一个同步/写入；SQLite 设 `busy_timeout` 与 WAL |
 
 ---
 
@@ -921,7 +984,9 @@ GUI 与检索在 0.2.0 不新增配置项。后续向量阶段再增加（例如
 |---|---|
 | 文件范围 | 只允许读写记忆根下的文件；工具入参只有枚举 target，不接受任意路径（无路径穿越面） |
 | 提示注入 | 仅 `MEMORY.md` 正文包裹 `data-only="true"` + 免责声明，插件静态规则放在包裹外作为可信指令；README/SECURITY 说明"仓库里的 `MEMORY.md` 属于不可信输入" |
-| 网络 | 零网络请求（NFR-2），CI 用 grep 校验 `fetch(` / `http.request` 不存在 |
+| 网络 | 默认零网络请求（NFR-2）；仅 `src/memory/search/embedding.ts` 在显式配置 `options.embedding` 后向配置的 `baseURL` 发起 `POST /embeddings`；CI/静态测试检查其余 `src/` 与 `gui/` 无 `fetch`/`http`/`net` 调用 |
+| 外部 embedding 隐私 | API key 只从 `apiKeyEnv` 环境变量读取，不写日志、不返回 RPC/GUI/TUI、不写入索引；日志只记录 provider/model/批大小/耗时/状态码，不记录 key、query、记忆正文、请求头或响应体；错误信息脱敏；索引只存定位元数据、hash 与向量 |
+| 索引目录 | `.index/` 位于 `.opencode/memory/` 内（已被 gitignore），是派生缓存；只读写该目录，不修改/删除记忆源文件；损坏文件重命名保留现场 |
 | 命令执行 | 不 spawn 任何子进程 |
 | 删除 | 插件不删除任何文件；`/memory-init` 不覆盖已有文件 |
 | 权限 | 依赖 OpenCode 自身的文件权限体系；插件不做提权 |
@@ -1089,7 +1154,13 @@ jobs:
       - run: npx tsc --noEmit -p tsconfig.tui.json
       - run: npx tsc --noEmit -p gui/tsconfig.json
       - run: npx prettier --check .
-      - run: "! grep -rn 'fetch(' src/ gui/ || (echo 'network call found'; exit 1)"
+      - name: Check for network calls in src and gui
+        shell: bash
+        run: |
+          if grep -rnE "fetch\\(|from ['\"](node:)?(http|https|net)['\"]" src/ gui/ --exclude=embedding.ts; then
+            echo "network call found"
+            exit 1
+          fi
       - run: node scripts/check-gui-bundle.mjs
 ```
 
@@ -1171,7 +1242,10 @@ jobs:
 |---|---|
 | `buildInjection` | 正常、缺失、读取失败、全文不截断、包装与免责声明 |
 | `formatEntry` | 时间格式、多行内容单行化、空内容拒绝 |
-| `parseOptions` | 默认值、合法值、非法类型回落 |
+| `parseOptions` / `parseEmbeddingOptions` | 默认值、合法值、非法类型回落、embedding 必填校验、数值回落、`minScore` 区间、`apiKeyEnv` 处理、非法字段不影响其他选项 |
+| `embedding` | URL/method/headers/body、无 key 不发 Authorization、批处理顺序、429/5xx/网络重试、4xx 不重试、超时中止、响应校验、错误不含密钥 |
+| `vector` / `hybrid` | 归一化与点积、`minScore` 过滤、稳定 tie-break、scope/limit、RRF 公式与去重、单侧命中保留、snippet 优先关键词 |
+| `vector-index` | 首次建表/meta/BLOB、无变化不重复 embedding、变化/位置变化、删除条目、模型/维度/prefix 重建、BLOB 与 DB 损坏恢复、并发互斥、失败不破坏旧索引、零向量跳过 |
 | `assertDateAllowed` | 合法、未来日期、格式错误、闰日 |
 | `resolveProjectRoot` | Git 目录、`.git` 文件（worktree）、无 Git、嵌套目录 |
 | `chunkMemory` / `chunkDaily` | 按 `##` 分段、按条目分段、空文件、标题边界、行号正确 |
@@ -1179,7 +1253,7 @@ jobs:
 | `formatSearchResults` | 无结果、降级说明、路径/行号/标题/日期、多行缩进片段、空片段 |
 | `parseSearchCommand` / `/memory-search` | 默认参数、flags、拒绝 `--limit`、空查询（含仅选项）返回交互模式、非法参数；命令只发 `searchRequested` 事件（成功/错误/发送失败 fallback），明确断言不调用 `synthetic`/`prompt` |
 | `tui/state` 纯函数/控制器 | 事件解析归一化、成功/降级/异常、旧响应丢弃、事件错误不发 RPC、空查询编辑态与选项预设、编辑态切换选项不搜索/结果态重跑、retry、选中移动越界、dispose 丢弃在途响应、行号/标题格式化、关键词高亮切分 |
-| `searchMemory` | keyword 正常；semantic/hybrid 在 0.2.0 降级并置 `degraded` |
+| `searchMemory` | keyword 正常且不调用 embedding/不建索引；未配置 embedding 时 semantic/hybrid 降级；配置假 provider 时 semantic/hybrid 成功、scope/limit、不重复 embedding chunk、内容变化增量更新；provider 抛错/超时/维度不一致/密钥缺失时降级关键词 |
 | `gui/state` 纯函数 | overview/search 响应 → 视图状态、错误态、空态 |
 
 ### 11.2 集成测试（假 ctx）
@@ -1194,8 +1268,10 @@ jobs:
 - `MEMORY.md` 不存在时注入引导文本；
 - `memory_append` 创建目录与文件、格式正确；
 - `target="memory"` 被拒绝；
-- `memory_search`：正常搜索返回路径/行号/片段，`scope`/`limit` 生效且 `limit` 必填（缺失/非正整数拒绝），`semantic`/`hybrid` 降级并说明，空/非法参数报错，路径解析失败与读取失败不抛异常；
-- 假 `ctx.rpc.register` 捕获 RPC 实现与事件发送器：直接调用 `overview` / `readDaily` / `search`（路径解析、缺文件、非法日期、降级、不传 limit 返回全部命中），并验证 `events.emit("searchRequested", ...)` 透传；
+- `memory_search`：正常搜索返回路径/行号/片段，`scope`/`limit` 生效且 `limit` 必填（缺失/非正整数拒绝），未配置 `embedding` 时 `semantic`/`hybrid` 降级并说明，配置本地 mock embedding 时 `semantic`/`hybrid` 返回非降级结果并创建 `.index/memory.db`，空/非法参数报错，路径解析失败与读取失败不抛异常；
+- 假 `ctx.rpc.register` 捕获 RPC 实现与事件发送器：直接调用 `overview` / `readDaily` / `search`（路径解析、缺文件、非法日期、降级、注入 embedding provider 时 semantic/hybrid 成功、不传 limit 返回全部命中），并验证 `events.emit("searchRequested", ...)` 透传；
+- `test/static.test.ts`：`dependencies` 为空；`src/` 除 `embedding.ts` 外无网络调用；`gui/` 无网络调用与本地文件系统能力；除 `embedding.ts`/`log.ts` 外不读取 `process.env`；
+- 向量检索测试使用注入 fake provider 或本地 `Bun.serve` OpenAI 兼容 mock，不访问真实外部网络；`docs/manual-test.md` 记录本地 mock 手动验证 AC-24~32。
 - `test/gui-controller.test.ts` 额外覆盖 Desktop 事件：当前会话事件预设查询/参数并搜索、错误事件展示、其他会话事件暂存到 render、切换会话丢弃暂存、新事件取消在途旧响应。
 
 ### 11.3 TUI 与 GUI 检查
@@ -1209,7 +1285,7 @@ jobs:
 
 ### 11.4 端到端（手动，验收用）
 
-按 `requirements.md` 的 AC-1 ~ AC-23 逐条执行，记录到 `docs/manual-test.md`（AC-13~23 已于 2026-12-23 实测通过）。
+按 `requirements.md` 的 AC-1 ~ AC-32 逐条执行，记录到 `docs/manual-test.md`（AC-13~23 已于 2026-12-23 实测通过；AC-24~32 已用本地 OpenAI 兼容 mock 服务验证，记录见 `docs/manual-test.md`）。
 
 ---
 
@@ -1226,7 +1302,7 @@ jobs:
 | M6 | `gui/plugin.toml` + `gui/init.ts` 只读面板（长期记忆/日志/搜索）+ 入口命令 + locale + GUI 类型检查与 bundle 检查 | Windows Desktop 连 WSL 服务端可打开面板并搜索（AC-13/14/17/18） |
 | M6.5 | RPC `searchRequested` 事件桥接 + TUI 插件 `./tui`（`session.panel` / 状态控制器 / 键盘交互）+ Desktop 事件订阅 | 命令不触发模型回合、TUI/Desktop 事件单测与 `check` 全绿；AC-21~23 实测通过 |
 | M7 | README/CHANGELOG 更新、Windows Desktop 实测 AC-13~19（断网可用） | AC-19 通过；发布暂缓，与 M8 完成后统一进行（AC-13~19/23 已实测通过） |
-| M8 | 向量检索：`EmbeddingProvider`/`IndexStore`/`VectorProvider`/`HybridProvider`、索引构建、GUI 搜索模式开关；完成后统一打 tag / 发布 0.2.0 | 需先修订 NFR-1/2/3 并选定嵌入方案；`git tag`/发布流程在向量完成后执行 |
+| M8 | 向量检索：`embedding.ts`/`vector-index.ts`/`vector.ts`/`hybrid.ts`、`bun:sqlite` 索引、配置解析、降级文案与测试；完成后统一打 tag / 发布 0.2.0 | 已完成实现与自动化测试、本地 mock 验证 AC-24~32；修订 NFR-1/2 与文档；`git tag`/发布在用户验收通过后执行 |
 
 ---
 
@@ -1246,7 +1322,9 @@ jobs:
 | R10 | GUI contract 1.22 实验性变更（Desktop 升级后不兼容） | 面板不加载 | 宿主不兼容时仅 GUI 失效；`gui/tsconfig.json` 紧跟 2.6.x 类型；发布说明标注目标 contract |
 | R11 | 远程 GUI 隔离导致本地能力不可用/被拒 | 功能异常 | 设计上只走 `server-rpc`、不碰 `Workspace`/`App`；CI grep 校验 `gui/` 内不出现这些 API |
 | R12 | 远程 GUI bundle 超过宿主限制 | 加载失败 | 脚本 + CI 校验文件数/单文件/总量/扩展名；不引入构建产物 |
-| R13 | 向量阶段引入依赖后破坏零依赖/无网络承诺 | 安装体积与隐私回退 | `SearchProvider` 隔离，关键词路径始终可用；决策前不改 NFR-1/2/3，并在同一次改动中更新需求文档 |
+| R13 | 向量阶段引入依赖后破坏零依赖/无网络承诺 | 安装体积与隐私回退 | 已修订 NFR-1/2：保持 `dependencies` 为空，仅用 Bun 内置 `bun:sqlite`；外部 embedding 显式 opt-in 且只访问配置的 `baseURL`；关键词路径始终可用并作为失败降级 |
+| R17 | 外部 embedding API 泄露隐私或日志泄露密钥/正文 | 隐私与凭据风险 | API key 只从 `apiKeyEnv` 读取；日志只记录 provider/model/批大小/耗时/状态码；错误信息脱敏；索引不存正文；README/文档明确提示启用后记忆片段与查询会发送到所配置 API |
+| R18 | 向量索引损坏/并发写入/模型切换混用向量 | 检索结果错误或异常 | 写事务与进程级互斥队列；meta 指纹（含 dim）不一致即重建；损坏文件重命名保留现场后重建；失败降级关键词；单测覆盖损坏、并发、失败回滚与维度变化 |
 | R14 | GUI 缓存与服务端文件不一致 | 展示过期记忆 | 面板 `onFocus` 重新拉取；后续写操作通过 RPC event 失效 |
 | R15 | TUI 插件 API / OpenTUI 版本随宿主演进（experimental） | TUI 面板加载或渲染异常 | 仅作为可选 `./tui` 部分；聚焦 OpenCode 2.6.6 类型并独立 `tsconfig.tui.json`；旧宿主仍加载服务端功能，发布前真实 TUI 实测 |
 | R16 | 搜索事件与在途请求竞态 / 跨会话串数据 | 旧结果覆盖新查询或面板显示错会话数据 | 客户端序号丢弃旧响应；TUI 校验 location + 当前路由会话；Desktop 暂存他会话事件并在目标会话 render 后消费；单测覆盖 |

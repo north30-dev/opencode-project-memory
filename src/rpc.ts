@@ -3,7 +3,9 @@
  *
  * Desktop GUI 与 TUI 插件都经这里回到服务端解析会话路径；
  * 提供 `overview`（MEMORY.md 全文 + daily 列表）、`readDaily`（某天日志）
- * 与 `search`（复用共享检索层）。`searchRequested` 事件把 `/memory-search`
+ * 与 `search`（复用共享检索层，按 mode 调度关键词/语义/混合并在不可用时降级）。
+ * `search` 的输入/输出 schema 与 0.2.0 保持一致，向量检索不改变契约。
+ * `searchRequested` 事件把 `/memory-search`
  * 的解析结果桥接给客户端，由客户端自行订阅、打开面板并调用 `search`，
  * 从而避免命令通过 `ctx.session.synthetic` 触发模型回合。
  */
@@ -15,6 +17,7 @@ import { assertReadableDate } from "./memory/date.ts"
 import type { MemoryPaths } from "./memory/paths.ts"
 import { chunkDaily } from "./memory/search/chunk.ts"
 import { listDailyDates, searchMemory } from "./memory/search/index.ts"
+import type { SearchDependencies } from "./memory/search/index.ts"
 import type { SearchMode, SearchScope } from "./memory/search/types.ts"
 import { isErrno, readFileSafe } from "./memory/store.ts"
 
@@ -212,6 +215,7 @@ export interface MemoryRpcRegistration {
 export async function registerMemoryRpc(
   ctx: Pick<Plugin.Context, "rpc">,
   getPaths: PathResolver,
+  searchDeps: SearchDependencies = {},
 ): Promise<MemoryRpcRegistration> {
   const registration = await ctx.rpc.register(MemoryRpc, {
     // overview：返回当前会话项目的 MEMORY.md 与 daily 摘要列表。
@@ -269,6 +273,7 @@ export async function registerMemoryRpc(
     },
 
     // search：按查询词检索记忆，默认 keyword/all；用户搜索不传 limit，返回全部命中。
+    // mode=semantic/hybrid 在配置了 embedding 时启用，否则/失败时降级为 keyword。
     search: async (rawInput, context) => {
       const sessionID = readStringField(rawInput, "sessionID")
       if (sessionID === undefined) {
@@ -297,7 +302,7 @@ export async function registerMemoryRpc(
       }
 
       try {
-        const output = await searchMemory(paths, { query, mode, scope })
+        const output = await searchMemory(paths, { query, mode, scope }, searchDeps)
         log.debug(
           `rpc search session=${sessionID} mode=${mode} scope=${scope} hits=${output.hits.length}`,
         )

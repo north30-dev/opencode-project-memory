@@ -30,3 +30,21 @@
 | AC-23 | 通过 | Desktop 当前打开其他会话时执行 `/memory-search`，打开事件所属会话的「项目记忆」面板并预设搜索页展示结果；无参数 `/memory-search` 停在可编辑搜索页；非法参数只显示错误 |
 
 > 备注：OpenCode 2.6.7 已支持监听本地插件 `./gui-experimental` 目录改动，修改 `gui/` 后免重启重载可作为后续开发体验验证项。
+
+## 2026-12-24 · M8 向量检索 · 本地 OpenAI 兼容 mock 服务（Bun.serve，127.0.0.1 随机端口）
+
+> 未使用真实外部 provider，也未产生任何外部网络请求；mock 服务按输入文本返回确定性向量，验证 AC-24~32。
+
+| AC | 结果 | 依据 |
+|---|---|---|
+| AC-24 | 通过 | 未配置 `embedding` 时 `semantic` 返回 `mode="keyword"`、`degraded=true`，返回关键词命中且未创建 `.index/`；自动化测试确认无 embedding 调用 |
+| AC-25 | 通过 | 配置 `baseURL` + `model` + `apiKeyEnv` + `queryPrefix`/`passagePrefix` 后首次 `semantic` 搜索：创建 `.index/memory.db`，chunk 与查询完成 embedding，返回 `mode="semantic"`、`degraded=false`，命中 deploy 相关 daily 与 `架构` 段落 |
+| AC-26 | 通过 | 记忆未变再次搜索：仅 1 次 query embedding 调用，未重复 embedding chunk，命中结果一致 |
+| AC-27 | 通过 | 向 daily 追加一条新记录后搜索：仅新 chunk 与 query 被发送（`passage: 2026-12-15\n- 12:00 — deploy 新发布`），新内容可被检索；删除条目与位置变化由 `test/vector-index.test.ts` 覆盖 |
+| AC-28 | 通过 | `hybrid` 搜索 `deploy` 返回 `mode="hybrid"`、`degraded=false`，全部 `source="hybrid"`，关键词与语义两侧结果按 RRF 融合去重；关键词独有/语义独有命中由 `test/search.test.ts`、`test/hybrid.test.ts` 覆盖 |
+| AC-29 | 通过 | mock 返回 HTTP 503 且重试耗尽后：返回 `mode="keyword"`、`degraded=true`、关键词命中 3 条，不抛异常；超时/错误维度/密钥缺失由自动化测试覆盖 |
+| AC-30 | 通过 | 更换 `model` 后搜索触发重建，5 个 chunk 全部重新 embedding（`degraded=false`）；维度变化与 prefix 变化由 `test/vector-index.test.ts` 覆盖 |
+| AC-31 | 通过 | 检查 `.index/memory.db`：共 5 行 chunks，meta 仅含 `chunker/dim/model/passage_prefix/provider/query_prefix/version`；原始文件不包含明文正文（`deploy 新发布`、`process.cwd`）与 API key（`manual-secret-key`）；日志只含状态码与降级提示 |
+| AC-32 | 通过 | 删除 `.index/` 后再次 `semantic` 搜索自动重建索引并返回 3 条命中，`mode="semantic"`、`degraded=false` |
+
+> 自动化覆盖：`bun run check`（183 个测试、根/TUI/GUI tsc、Prettier、GUI bundle 检查）全绿；`test/tool.test.ts` 另以本地 `Bun.serve` mock 验证插件配置 → `memory_search` 工具 semantic/hybrid 非降级路径。

@@ -1,9 +1,9 @@
 /**
  * 检索层的共享类型与扩展点。
  *
- * 0.2.0 只实现关键词检索（KeywordProvider）；`semantic`/`hybrid` 请求会降级为
- * 关键词并标记 `degraded=true`。`EmbeddingProvider` 与 `IndexStore` 为向量阶段预留，
- * 当前不引入任何依赖、不创建索引目录。
+ * 关键词检索（KeywordProvider）始终可用且完全本地；配置 `options.embedding` 后
+ * 启用 OpenAI 兼容 EmbeddingProvider、向量索引与 semantic/hybrid 检索。
+ * 向量不可用或失败时由 `searchMemory` 统一降级关键词并标记 `degraded=true`。
  */
 export type SearchMode = "keyword" | "semantic" | "hybrid"
 export type SearchScope = "all" | "memory" | "daily"
@@ -23,7 +23,7 @@ export interface MemoryChunk {
 /** 一次检索的最终输出；`mode` 是实际生效的模式，`degraded` 表示请求被降级。 */
 export interface SearchOutput {
   readonly mode: SearchMode
-  /** 请求 semantic/hybrid 但未启用向量检索时为 true（FR-10.6）。 */
+  /** 请求 semantic/hybrid 但向量检索不可用/失败时为 true。 */
   readonly degraded: boolean
   readonly hits: readonly SearchHit[]
 }
@@ -40,22 +40,19 @@ export interface SearchHit {
   readonly date?: string
 }
 
-/** 检索提供者接口：后续向量/混合检索按此扩展，调用方只依赖接口。 */
+/** 检索提供者接口：keyword/semantic/hybrid 均按此实现，调用方只依赖接口。 */
 export interface SearchProvider {
   readonly id: SearchMode
   /** limit 未提供时不限制返回条数（用户界面检索）；AI 工具调用必须传入 limit。 */
   search(chunks: readonly MemoryChunk[], query: string, limit?: number): Promise<SearchHit[]>
 }
 
-/** 向量阶段预留：0.2.0 不实现，不引入任何嵌入依赖。 */
+/**
+ * 嵌入提供者接口：调用方只依赖 `embed` 与 `model`，不依赖具体 HTTP 实现。
+ * 返回顺序必须与输入一致，每个向量为非空、有限数值数组且维度一致。
+ */
 export interface EmbeddingProvider {
   readonly id: string
+  readonly model: string
   embed(texts: readonly string[]): Promise<number[][]>
-}
-
-/** 向量阶段预留：索引存放在 <记忆根>/.index/，0.2.0 不创建。 */
-export interface IndexStore {
-  readonly root: string
-  load(): Promise<unknown>
-  save(snapshot: unknown): Promise<void>
 }

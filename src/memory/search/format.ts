@@ -28,7 +28,7 @@ export function formatSearchResults(output: SearchOutput): string {
   const lines: string[] = []
 
   if (output.degraded) {
-    lines.push("注意：semantic/hybrid 检索尚未启用，已降级为关键词检索。")
+    lines.push("注意：语义/混合检索不可用，已降级为关键词检索。")
   }
 
   if (output.hits.length === 0) {

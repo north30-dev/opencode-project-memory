@@ -22,6 +22,7 @@ import { MemoryPathError, resolveMemoryPaths } from "./memory/paths.ts"
 import type { MemoryPaths } from "./memory/paths.ts"
 import { formatSearchResults } from "./memory/search/format.ts"
 import { searchMemory } from "./memory/search/index.ts"
+import type { SearchDependencies } from "./memory/search/index.ts"
 import type { SearchMode, SearchScope } from "./memory/search/types.ts"
 import { appendDaily, readFileSafe } from "./memory/store.ts"
 import type { MemoryOptions } from "./options.ts"
@@ -60,6 +61,20 @@ const plugin = {
 
   async setup(ctx: Plugin.Context) {
     const options = parseOptions(ctx.options)
+    // 配置了 embedding 但 baseURL/model 非法时给出不含密钥的提示，并保持关键词可用。
+    const rawOptions = ctx.options as unknown
+    if (
+      typeof rawOptions === "object" &&
+      rawOptions !== null &&
+      "embedding" in rawOptions &&
+      (rawOptions as Record<string, unknown>).embedding != null &&
+      options.embedding === undefined
+    ) {
+      log.warn("embedding 配置无效（需要合法的 baseURL 与 model），已禁用向量检索")
+    }
+    const searchDeps: SearchDependencies = {
+      ...(options.embedding === undefined ? {} : { embedding: options.embedding }),
+    }
     // 会话级缓存：路径解析结果、已注入会话集合、进行中的注入任务（防并发重复注入）。
     const pathCache = new Map<string, MemoryPaths>()
     const injected = new Set<string>()
@@ -120,7 +135,10 @@ const plugin = {
 
     // 注册 memory 命名空间下的两个工具：append（仅写 daily）与 search（关键词检索）。
     await ctx.tool.transform((editor) => {
-      editor.namespace({ name: "memory", description: "项目记忆（daily 日志追加与关键词检索）" })
+      editor.namespace({
+        name: "memory",
+        description: "项目记忆（daily 日志追加与关键词/语义检索）",
+      })
       editor.add({
         name: "append",
         description:
@@ -175,7 +193,8 @@ const plugin = {
       editor.add({
         name: "search",
         description:
-          "按关键词搜索项目记忆（MEMORY.md 与 daily 日志），返回匹配的路径、行号范围与片段；回忆历史细节、daily 记录或项目约定前先调用，需要全文时用 Read 打开对应行",
+          "搜索项目记忆（MEMORY.md 与 daily 日志），返回匹配的路径、行号范围与片段；回忆历史细节、daily 记录或项目约定前先调用，需要全文时用 Read 打开对应行。" +
+          "semantic/hybrid 在配置 embedding 后可用，未配置或不可用时自动降级为关键词检索",
         input: {
           type: "object",
           properties: {
@@ -183,7 +202,8 @@ const plugin = {
             mode: {
               type: "string",
               enum: ["keyword", "semantic", "hybrid"],
-              description: "默认 keyword；semantic/hybrid 暂降级为 keyword",
+              description:
+                "默认 keyword；semantic/hybrid 需配置 embedding，未配置或不可用时降级为 keyword",
             },
             scope: {
               type: "string",
@@ -226,12 +246,16 @@ const plugin = {
             const paths = await getPaths(ctx, tool.sessionID, pathCache)
             if (!paths) return { content: "错误：无法定位项目记忆目录" }
 
-            const output = await searchMemory(paths, {
-              query,
-              mode: mode as SearchMode,
-              scope: scope as SearchScope,
-              limit,
-            })
+            const output = await searchMemory(
+              paths,
+              {
+                query,
+                mode: mode as SearchMode,
+                scope: scope as SearchScope,
+                limit,
+              },
+              searchDeps,
+            )
             log.debug(`memory_search hits=${output.hits.length} degraded=${output.degraded}`)
             return { content: formatSearchResults(output) }
           } catch (error) {
@@ -245,8 +269,10 @@ const plugin = {
     // 注册客户端使用的 RPC；旧版宿主没有 ctx.rpc 时仅降级 GUI/TUI 事件桥接，不影响核心功能。
     let rpcRegistration: Awaited<ReturnType<typeof registerMemoryRpc>> | undefined
     if (typeof ctx.rpc?.register === "function") {
-      rpcRegistration = await registerMemoryRpc(ctx, (sessionID) =>
-        getPaths(ctx, sessionID, pathCache),
+      rpcRegistration = await registerMemoryRpc(
+        ctx,
+        (sessionID) => getPaths(ctx, sessionID, pathCache),
+        searchDeps,
       )
     } else {
       log.warn("当前 OpenCode 版本不支持 ctx.rpc，GUI/TUI 与 RPC 检索不可用")

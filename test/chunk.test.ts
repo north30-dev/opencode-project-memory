@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { chunkDaily, chunkMemory } from "../src/memory/search/chunk.ts"
+import { chunkDaily, chunkMemory, contentHash, embeddingText } from "../src/memory/search/chunk.ts"
 
 const MEMORY_PATH = "/repo/.opencode/memory/MEMORY.md"
 const DAILY_PATH = "/repo/.opencode/memory/daily/2026-12-15.md"
@@ -96,5 +96,30 @@ describe("chunkDaily", () => {
 
   test("空文件返回空数组", () => {
     expect(chunkDaily(DAILY_PATH, "# 2026-12-15\n")).toEqual([])
+  })
+})
+
+describe("embeddingText / contentHash", () => {
+  test("MEMORY.md chunk 只用 passagePrefix + 原文", () => {
+    const chunk = chunkMemory(MEMORY_PATH, "## 架构\n使用 Bun\n")[0]!
+    expect(embeddingText(chunk, "")).toBe("## 架构\n使用 Bun")
+    expect(embeddingText(chunk, "passage: ")).toBe("passage: ## 架构\n使用 Bun")
+  })
+
+  test("daily chunk 拼上日期（可来自 chunk.date 或参数）", () => {
+    const chunk = chunkDaily(DAILY_PATH, "# 2026-12-15\n\n- 10:00 — deploy\n", "2026-12-15")[0]!
+    expect(embeddingText(chunk, "")).toBe("2026-12-15\n- 10:00 — deploy")
+    expect(embeddingText(chunk, "passage: ")).toBe("passage: 2026-12-15\n- 10:00 — deploy")
+
+    const withoutDate = chunkDaily("/repo/daily/unknown.md", "- 10:00 — deploy\n")[0]!
+    expect(embeddingText(withoutDate, "", "2026-12-16")).toBe("2026-12-16\n- 10:00 — deploy")
+  })
+
+  test("contentHash 随 prefix/date 变化，稳定且为 sha256", () => {
+    const base = contentHash("2026-12-15\n- 10:00 — deploy")
+    expect(base).toMatch(/^[0-9a-f]{64}$/)
+    expect(contentHash("2026-12-15\n- 10:00 — deploy")).toBe(base)
+    expect(contentHash("passage: 2026-12-15\n- 10:00 — deploy")).not.toBe(base)
+    expect(contentHash("2026-12-16\n- 10:00 — deploy")).not.toBe(base)
   })
 })

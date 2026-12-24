@@ -2,10 +2,10 @@
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | v1.4 |
-| 日期 | 2026-12-22 |
-| 状态 | 0.1.0 已实现；0.2.0（Desktop GUI + TUI 面板 + 关键词检索）已实现并完成 AC-13~23 实测，待 M8 向量检索后统一发布 |
-| 目标版本 | 0.2.0（GUI + 关键词检索）；后续版本（向量检索） |
+| 文档版本 | v1.5 |
+| 日期 | 2026-12-24 |
+| 状态 | 0.1.0 已实现；0.2.0（Desktop GUI + TUI 面板 + 关键词检索 + M8 向量检索）已实现并通过自动化测试与本地 mock 验证，待用户验收后统一发布 |
+| 目标版本 | 0.2.0（GUI + TUI + 关键词检索 + 向量检索） |
 | 关联文档 | [方案设计](./design.md) |
 
 > 本文档描述"做什么、为什么做、做到什么程度算完成"。实现细节、模块划分、发布流程见 `design.md`。
@@ -156,7 +156,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-4.4 | `date` 非法或超过今天时拒绝并给出清晰错误 | P1 |
 | FR-4.5 | 工具在 Code Mode 下可调用，命名空间为 `memory` | P0 |
 | FR-4.6 | 不提供 `memory_read` / `memory_list`（读取全文与列目录复用内置 Read/Glob） | P0 |
-| FR-4.7 | 提供工具 `memory_search`：入参 `query`（必填）、`mode`（默认 `keyword`）、`scope`（`all`/`memory`/`daily`，默认 `all`）、`limit`（**必填**正整数，上限 50，缺失或非法拒绝）；返回路径、行号范围、标题/日期与片段；`semantic`/`hybrid` 未启用时降级为关键词并明确说明 | P0 |
+| FR-4.7 | 提供工具 `memory_search`：入参 `query`（必填）、`mode`（默认 `keyword`）、`scope`（`all`/`memory`/`daily`，默认 `all`）、`limit`（**必填**正整数，上限 50，缺失或非法拒绝）；返回路径、行号范围、标题/日期与片段；配置 `options.embedding` 后 `semantic`/`hybrid` 可用，未配置或不可用时降级为关键词并明确说明 | P0 |
 
 ### FR-5 命令
 
@@ -176,6 +176,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-6.1 | 支持 `options.autoGitignore`（布尔，默认 false）：为 true 时 `/memory-init` 自动追加忽略行 | P2 |
 | FR-6.2 | 非法配置值必须回落到默认值，不得导致插件加载失败（除类型完全错误） | P0 |
 | FR-6.3 | 配置读取失败时使用默认值并记录日志 | P0 |
+| FR-6.4 | 支持可选 `options.embedding`（`baseURL`/`model` 必填，`apiKeyEnv`/`batchSize`/`timeoutMs`/`maxRetries`/`queryPrefix`/`passagePrefix`/`minScore` 可选）：缺失或必填非法时禁用向量检索；`apiKeyEnv` 只从环境变量读取 key，不写日志/不返回客户端/不写入索引；非法数值回落默认值，`minScore` 限制在 `[-1, 1]` | P0 |
 
 ### FR-7 开关与卸载
 
@@ -218,13 +219,13 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-10.3 | `readDaily`：按 `YYYY-MM-DD` 读取某天日志；非法/未来日期拒绝，文件不存在返回空结果而非错误 | P0 |
 | FR-10.4 | `search`：入参含 `query`、`mode`（`keyword` / `semantic` / `hybrid`）、`scope`、`sessionID`；用户搜索不传 `limit`、返回全部命中；出参含 `mode`、`degraded`、`hits[]` | P0 |
 | FR-10.5 | `hits[]` 固定包含 `path`、`lines`、`snippet`、`score`、`chunkID`、`source`，并可带 `date`、`heading`，为向量排序预留 | P0 |
-| FR-10.6 | 0.2.0 只实现 `keyword` 检索；请求 `semantic`/`hybrid` 时降级为 `keyword` 并置 `degraded: true`，不报错 | P0 |
+| FR-10.6 | 配置有效 `options.embedding` 时 `semantic`/`hybrid` 使用向量检索并返回实际模式与 `degraded: false`；未配置、密钥缺失、网络/超时/解析/维度/索引失败时降级为 `keyword` 并置 `degraded: true`，不报错 | P0 |
 | FR-10.7 | 分块规则固定：`MEMORY.md` 按 `##` 分段，daily 按 `- ` 列表条目分段（新格式 `- HH:MM — `，兼容无时间戳的旧条目）；关键词与向量共用同一分块结果 | P0 |
 | FR-10.8 | RPC 必须复用服务端的会话 → 项目根解析；不接受客户端传入文件路径 | P0 |
 | FR-10.9 | 所有 RPC 方法返回结构化错误（类型 + 消息），不得把异常原文直接抛给 GUI | P1 |
 | FR-10.10 | 写入类 RPC（`appendDaily`、`consolidate`）在 0.2.0 不提供；后续实现时复用 `memory/store.ts` 的追加与原子写 | P1 |
-| FR-10.11 | 向量索引目录固定为 `<记忆根>/.index/`，索引 schema 带版本号与嵌入模型标识；0.2.0 不创建 | P2 |
-| FR-10.12 | 检索层以 `SearchProvider` / `EmbeddingProvider` 接口隔离；0.2.0 只有 `KeywordProvider` | P0 |
+| FR-10.11 | 向量索引固定为 `<记忆根>/.index/memory.db`（Bun 内置 `bun:sqlite`），普通表 `meta` + `chunks`，向量为归一化 Float32 BLOB；`meta` 记录 `version/provider/model/dim/chunker/passage_prefix/query_prefix`，任一变化视为失效并重建；索引只存定位元数据、`content_hash` 与向量，不存正文；首次 `semantic`/`hybrid` 时按需创建，删除后自动重建 | P0 |
+| FR-10.12 | 检索层以 `SearchProvider` / `EmbeddingProvider` 接口隔离；提供 `KeywordProvider`、OpenAI 兼容 `EmbeddingProvider`（显式 opt-in，批处理/超时/重试）、`VectorProvider`（归一化点积全量扫描）与 `HybridProvider`（RRF `k=60` 融合去重） | P0 |
 | FR-10.13 | RPC 事件至少包含 `updated`（`{ path }`）与 `searchRequested`（对象数据：必填 `sessionID`，可选 `query`/`mode`/`scope`/`error`）；事件数据必须为 object，不使用 `pattern`/`oneOf` 等宿主校验可能不兼容的关键字 | P0 |
 
 ### FR-11 TUI 插件（0.2.0）
@@ -245,8 +246,8 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 
 | ID | 需求 | 指标 |
 |---|---|---|
-| NFR-1 | 零运行时依赖 | 无 `dependencies`（`@opencode/plugin`、`@opencode/theme`、`@opentui/core`、`@opentui/solid`、`solid-js` 均只作类型检查/测试用 devDependency；OpenTUI/Solid 以可选 `peerDependencies` 声明由宿主提供，不随本包安装）；0.2.0 不引入向量库、嵌入模型、数据库；向量阶段若需引入，必须先修订本条 |
-| NFR-2 | 无网络请求 | 服务端、TUI 与 GUI 代码中不得出现 `fetch` / `http` / `net` 调用；0.2.0 的检索完全本地。向量阶段若改用远程嵌入，必须先修订本条 |
+| NFR-1 | 零运行时依赖 | 无 `dependencies`（`@opencode/plugin`、`@opencode/theme`、`@opentui/core`、`@opentui/solid`、`solid-js` 均只作类型检查/测试用 devDependency；OpenTUI/Solid 以可选 `peerDependencies` 声明由宿主提供，不随本包安装）；`bun:sqlite` 是 Bun 内置模块，不算 npm 依赖；不引入向量库、嵌入模型或数据库 npm 包；本地插件运行依赖 Bun 运行时（OpenCode 服务端已是 Bun） |
+| NFR-2 | 网络请求边界 | 默认关键词检索完全本地、无网络；仅当用户显式配置 `options.embedding` 时，插件才允许向配置的 `baseURL` 发起 `POST /embeddings`，不得访问其他地址；GUI/TUI 代码仍不得出现网络调用；测试中所有网络请求必须 mock |
 | NFR-3 | 包体积 | 解压后 < 50 KB（含 `gui/`） |
 | NFR-4 | 跨平台 | Linux / macOS / Windows 均可加载；路径处理不依赖 `/` 硬编码 |
 | NFR-5 | 注入成本 | 每个会话只在启动时写入一次注入内容，避免每步重复计算；注入体积取决于 `MEMORY.md` 实际大小 |
@@ -258,6 +259,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | NFR-11 | 远程 GUI 体积约束 | GUI 包必须满足宿主限制：≤ 512 个文件、单文件 ≤ 2 MiB、合计 ≤ 16 MiB，且只含 `.js/.jsx/.ts/.tsx/.json/.html/.css/.wgsl/.svg` |
 | NFR-12 | 远程 GUI 隔离 | GUI 只能访问其来源 server；禁止依赖客户端本地路径、`process`、原生模块或跨 server 请求 |
 | NFR-13 | GUI 无构建 | GUI 源码由宿主直接加载（TS/TSX），不引入 Vite/Rollup/前端框架依赖；确保 `gui/` 可被 `tsc --noEmit` 独立检查 |
+| NFR-14 | 外部 embedding 隐私 | 配置 embedding 后记忆 chunk 文本与查询文本会发送到用户配置的外部 API；API key 只从 `apiKeyEnv` 指定环境变量读取，不写日志、不返回 RPC/GUI/TUI、不写入索引；索引只存向量、hash 与定位元数据，不存正文；日志/错误不打印 query、记忆正文与请求头 |
 
 ---
 
@@ -265,7 +267,9 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 
 | 不做 | 原因 |
 |---|---|
-| 向量检索直接落地到 0.2.0 | 0.2.0 先完成 GUI 与关键词检索；接口与分块已为向量预留，避免一次改动同时引入嵌入依赖 |
+| 本地 ONNX / transformers.js 嵌入模型 | 保留为后续可选能力；0.2.0 只支持用户显式配置的外部 OpenAI 兼容 embedding API |
+| 自动复用 OpenCode 配置的 provider / embedding 模型 | 当前配置无法声明 embedding 模型，隐私边界未定，后续再评估 |
+| `sqlite-vec`、WASM、向量数据库或 ANN 索引 | 500–2000 chunks 规模下进程内缓存 + 归一化点积全量扫描足够（10k×768 点积约 9ms）；约 50k chunks 或 p95 > 50ms 时再评估 |
 | GUI 直接读写工作区文件 | 远程模式下 GUI 只能访问来源 server；所有文件访问必须经 RPC |
 | GUI 内的写操作（0.2.0） | 先验证只读面板与检索；写入涉及权限、并发与确认流程，放到后续版本 |
 | TUI 面板写操作（0.2.0） | 先验证只读侧面板与事件桥接；写入留到后续版本 |
@@ -297,7 +301,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | AC-13 | Windows Desktop 连接 WSL 服务端 | 首次加载弹出信任确认，能力列表只含 `server-rpc`；确认后面板可用 |
 | AC-14 | 打开"项目记忆"面板 | 展示 `MEMORY.md` 全文、daily 日期列表与条目数；修改 `MEMORY.md` 后刷新可见 |
 | AC-15 | 在面板搜索关键词 | 返回路径、行号与片段，`mode="keyword"`，`degraded=false` |
-| AC-16 | 请求 `mode="semantic"`（0.2.0 未启用） | 降级为关键词结果，`degraded=true`，不报错 |
+| AC-16 | 请求 `mode="semantic"`（未配置 embedding） | 降级为关键词结果，`degraded=true`，不报错，无网络请求 |
 | AC-17 | 检查 GUI 权限调用 | 不请求 `workspace-write`；所有文件访问都出现在服务端 RPC 日志中 |
 | AC-18 | 服务端插件加载失败 | GUI 不出现，服务端其他功能与记忆文件不受影响 |
 | AC-19 | 0.2.0 断网运行 | 面板与关键词检索正常工作，无任何网络请求 |
@@ -305,6 +309,15 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | AC-21 | 执行 `/memory-search deploy --scope=daily` 与无参数 `/memory-search` | 服务端仅发出 `searchRequested` 事件，不调用 `synthetic`/`prompt`、不触发模型回合；带查询词时 TUI/Desktop 打开搜索侧面板并展示匹配的 daily 路径、行号与片段；无参数时打开交互式搜索框并预设选项，不显示用法错误；非法参数显示错误 |
 | AC-22 | 在 TUI 当前会话执行 `/memory-search` 并输入关键词、切换模式/范围 | 当前会话侧面板打开搜索框模式；Tab 切换字段、←/→ 选择模式/范围、Enter 搜索（不限制条数），显示 loading、结果/空结果/错误/降级提示与片段；键盘可移动/滚动/关闭；旧查询响应不覆盖新查询；其他会话的事件不会污染当前面板 |
 | AC-23 | Desktop 当前打开其他会话时执行 `/memory-search` | Desktop 订阅事件后打开事件所属会话的「项目记忆」面板，切到搜索页并预设查询/模式/范围后展示结果（不传 limit，返回全部命中）；空查询时停在可编辑搜索页等待输入，不报错；错误事件只显示错误，仍只使用 `server-rpc` |
+| AC-24 | 未配置 `embedding` 时搜索 `semantic`/`hybrid` | 正常返回关键词结果，`mode="keyword"`、`degraded=true`，无网络请求 |
+| AC-25 | 配置 OpenAI 兼容 embedding 后首次 `semantic` 搜索 | 创建 `.index/memory.db`，chunk 向量写入，返回 `mode="semantic"`、`degraded=false` 与合理排序结果 |
+| AC-26 | 再次搜索且记忆未变 | 不重复调用 chunk embedding API，索引复用 |
+| AC-27 | 修改/新增/删除一条 daily 或 `MEMORY.md` 段落 | 仅变化 chunk 重新 embedding，过期行删除，新内容可检索 |
+| AC-28 | `hybrid` 搜索 | 关键词与语义结果按 RRF 融合去重，`source="hybrid"`，包含两侧独有命中 |
+| AC-29 | embedding API 不可用/超时/返回错误维度 | 自动降级关键词，`degraded=true`，搜索不报错、不阻塞 |
+| AC-30 | 更换 embedding 模型/维度或 prefix | 旧索引检测失效并重建，不混用旧向量 |
+| AC-31 | 检查日志/RPC/GUI 与索引文件 | 不出现 API key、明文 chunk 正文；索引仅含定位元数据、hash 与向量 |
+| AC-32 | 删除 `.index/` 后搜索 | 自动重建索引并正常返回 |
 
 ---
 
@@ -321,7 +334,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | C7 | OpenCode 插件 API 仍处于演进中，升级 OpenCode 可能需要同步升级插件 |
 | C8 | GUI 部分从服务端拉取到 Desktop/Web 渲染（2.6.6+），因此必须遵守远程插件的体积、扩展名与隔离限制 |
 | C9 | GUI 插件 API 标记为 experimental（contract 1.22），升级 Desktop 可能要求同步升级 `contract` |
-| C10 | 向量检索的嵌入模型与索引策略尚未决策；在决策前 0.2.0 不引入任何嵌入依赖 |
+| C10 | 外部 embedding 必须显式配置 `options.embedding`；索引为可删除重建的派生缓存（含向量化后的记忆信息），启用外部 API 时记忆片段与查询会发送到所配置的 baseURL |
 
 ---
 
@@ -336,12 +349,14 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | D-5 | 是否提供读取类工具 | 否；读取/列出复用内置文件工具，另提供 `memory_search` 复用检索层（关键词先行，向量后补） |
 | D-6 | `memory_append` 能否写 `MEMORY.md` | 否，只能追加 daily |
 | D-7 | 是否提供 `/memory-consolidate` | 是 |
-| D-8 | 是否引入向量检索 | **分阶段引入**：0.2.0 先落地 `SearchProvider` 接口与关键词实现，向量实现随后补；**发版策略：等向量检索完成后统一打 tag / 发布 0.2.0，不提前为 GUI + 关键词检索单独发版** |
+| D-8 | 是否引入向量检索 | **已纳入 0.2.0**：`SearchProvider`/`EmbeddingProvider` 接口 + 关键词/语义/混合实现；**发版策略：M8 完成后统一打 tag / 发布 0.2.0（用户验收通过后再发版）** |
 | D-9 | 开源与发布 | GitHub 开源（MIT）+ npm 公开发布 |
 | D-10 | GUI 数据访问方式 | 薄视图 + 服务端 RPC；GUI 不直接读写文件 |
 | D-11 | GUI 技术形态 | 宿主 `ui.*` 声明式节点 + `ctx.CreateSignal()`，不使用 React/Solid，不增加打包步骤 |
 | D-12 | GUI 兼容目标 | OpenCode Desktop 2.6.x / contract 1.22；服务端继续保持 2.3.0+ 兼容 |
 | D-13 | `/memory-search` 的结果展示方式 | 服务端保留命令但只解析参数并 emit RPC `searchRequested` 事件；TUI 与 Desktop 自动订阅并打开各自只读侧面板调用 `search` RPC。不使用客户端本地重复斜杠命令，也不使用会唤醒模型的 `ctx.session.synthetic` |
+| D-14 | 向量嵌入来源 | 默认关键词检索；用户显式配置 `options.embedding` 后才启用外部 OpenAI 兼容 `/embeddings` API；API key 只从环境变量读取 |
+| D-15 | 向量索引与检索 | Bun 内置 `bun:sqlite` 单文件 `<记忆根>/.index/memory.db`（普通表 + Float32 BLOB），进程内缓存归一化向量做点积全量扫描；hybrid 用 RRF(k=60)；任何失败降级关键词并置 `degraded=true` |
 
 ---
 

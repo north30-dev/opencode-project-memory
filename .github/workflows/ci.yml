@@ -45,7 +45,7 @@ jobs:
       - name: Check for network calls in src and gui
         shell: bash
         run: |
-          if grep -rn "fetch(" src/ gui/; then
+          if grep -rnE "fetch\\(|from ['\"](node:)?(http|https|net)['\"]" src/ gui/ --exclude=embedding.ts; then
             echo "network call found"
             exit 1
           fi

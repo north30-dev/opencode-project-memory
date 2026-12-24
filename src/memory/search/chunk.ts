@@ -94,3 +94,20 @@ export function chunkDaily(path: string, content: string, date?: string): Memory
 
   return chunks
 }
+
+/**
+ * 构造实际发送给 embedding 模型的 chunk 文本。
+ * daily 条目前面拼上日期，帮助模型理解时间上下文；MEMORY.md 的 chunk.text 已含 `## 标题`。
+ */
+export function embeddingText(chunk: MemoryChunk, passagePrefix: string, date?: string): string {
+  const resolvedDate = chunk.date ?? date
+  if (resolvedDate !== undefined && resolvedDate !== "") {
+    return `${passagePrefix}${resolvedDate}\n${chunk.text}`
+  }
+  return `${passagePrefix}${chunk.text}`
+}
+
+/** 对实际 embedding 输入文本计算 sha256，date/prefix 变化也会触发重新 embedding。 */
+export function contentHash(text: string): string {
+  return createHash("sha256").update(text).digest("hex")
+}
