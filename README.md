@@ -12,6 +12,7 @@ Project-scoped, file-based, local-first long-term memory for [OpenCode](https://
 - **Local and private by default**: zero runtime dependencies, zero network requests unless you explicitly configure an external embedding API, no subprocesses.
 - **Cache-friendly**: `MEMORY.md` is injected once per session as byte-stable text.
 - **Desktop GUI and TUI panel**: read-only side panels for browsing memory and daily logs and searching by keyword, semantic, or hybrid mode; `/memory-search` opens the panel without starting a model turn.
+- **Global embedding settings & manual index management (M9)**: fill in `baseURL`/`model`/`apiKey` (or optional parameters) in GUI Settings or the TUI panel; stored globally in host plugin storage (`ctx.storage`), applied immediately without restart. `/memory-embedding` opens the settings panel. Includes test connection (fixed probe only), incremental index sync, force full rebuild (confirmation + background job + polling), read-only index status, and clear runtime config (falls back to `opencode.jsonc`).
 
 > This is **not** the unrelated npm package `opencode-project-memory`. That is a legacy V1 package that does not work with OpenCode 2.x.
 
@@ -110,6 +111,7 @@ See the [OpenCode plugin documentation](https://opencode.ai/docs/plugins/) for d
 | `/memory-init`               | Idempotently creates `MEMORY.md`, today's daily log, and checks `.gitignore`.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `/memory-consolidate [days]` | Reads the last N days of daily logs (default 7, max 90), then asks the current model to merge and deduplicate them into `MEMORY.md` using Edit.                                                                                                                                                                                                                                                                                                                                                                                     |
 | `/memory-search [query]`     | Supports `--scope=all\|memory\|daily` and `--mode=keyword\|semantic\|hybrid`; user searches are not limited by a result count (`--limit` is rejected). The server only parses the flags and emits an RPC `searchRequested` event; the TUI or Desktop panel opens, prefilled with the query/options, and runs the search through RPC. Without a query, the panel opens an interactive search box with the options preselected. It does not call `synthetic` or start a model turn. Invalid flags are shown in the panel as an error. |
+| `/memory-embedding`          | No arguments/subcommands (extra text is ignored). Emits RPC `embeddingRequested` only; opens the GUI Settings page or TUI embedding panel for global configuration, connection test, index sync/full rebuild and status. Does not call `synthetic` or start a model turn.                                                                                                                                                                                                                                                           |
 
 There are no extra read/list tools: use the built-in Read, Grep, and Edit tools for `MEMORY.md`, and Read for daily logs. Consolidation is performed by the current model, so review the resulting diff before committing it.
 
@@ -120,7 +122,8 @@ OpenCode Desktop 2.6.x can load an optional read-only **Project Memory** panel f
 - Open it from the **Memory** entry in the left sidebar, the **Open project memory** command (`project-memory.open`), or run `/memory-search` in a session (the plugin subscribes to `rpc.project-memory.searchRequested` and opens the panel for that session with the query, mode, and scope prefilled; running `/memory-search` without a query opens the Search tab with an empty editable box and the options preselected).
 - **Memory** tab shows the full `MEMORY.md` and its character count.
 - **Daily logs** tab lists daily files with entry counts and renders the selected day.
-- **Search** tab queries memory and daily logs through the server, showing path, line range, and snippet. `keyword` works out of the box; `semantic` and `hybrid` use the configured embedding API and degrade to keyword results with a visible notice (`degraded: true`) when unconfigured or unavailable.
+- **Search** tab queries memory and daily logs through the server, showing path, line range, and snippet. `keyword` works out of the box; `semantic` and `hybrid` use the configured embedding API and degrade to keyword results with a visible notice (`degraded: true`) when unconfigured or unavailable. A status bar at the top shows configured / not configured / index needs rebuild and opens the **Embedding** Settings page.
+- **Settings → Project Memory · Embeddings**: native Settings page for global runtime embedding config (`baseURL`, `model`, password-style `apiKey` that never echoes existing values, `apiKeyEnv`, optional batch/timeout/retries/prefixes/minScore), save, clear API key, clear runtime config, test connection, sync index, force full rebuild (confirmation; background job with progress polling), refresh, and read-only config/index/job status. The command palette also has "Project Memory: Embedding settings". It still uses only `server-rpc`.
 - The GUI is a thin view: all data comes from the server RPC endpoint `project-memory` (`overview`, `readDaily`, `search`). The GUI requests only the `server-rpc` capability and never accesses workspace files, the process, or the network directly.
 - The GUI is fetched from the OpenCode server by Desktop; there is no client-side build or copy step. Writes from the GUI are not part of 0.2.0.
 - UI strings are localized in English and Simplified Chinese.
@@ -130,6 +133,8 @@ If the Desktop version does not support GUI contract 1.22, the GUI simply does n
 ### TUI panel (0.2.0)
 
 The package also exports `./tui`. The TUI plugin automatically subscribes to the same `searchRequested` RPC event, opens a read-only side panel (`session.panel`, name `project-memory.search`) when the event belongs to the current session and location, and fetches results through the server `search` RPC. The panel has a built-in search input and selectable mode/scope fields. Running `/memory-search` without a query opens it in editing mode (no usage error); type a query and press Enter. Use `Tab` to move between fields, `←`/`→` to change mode/scope, `Enter` to search, arrow keys or `k`/`j` to move through results, `PgUp`/`PgDn` to scroll, `r` to retry, `/` to edit the query, `f` to toggle fullscreen, and `Esc`/`q` to close. It is read-only and makes no direct file or network access. The TUI panel requires an OpenCode 2.6.x host with TUI plugin support; real TUI interaction should be verified in the target host before release.
+
+It also subscribes to `embeddingRequested` and opens `project-memory.embedding` (`/memory-embedding` or the palette command "Project Memory: Embedding settings"). The panel edits the same global runtime config, shows read-only status and background job progress, supports save / clear API key / clear runtime config / test connection / sync index / force full rebuild (confirm dialog) / refresh, polls `embeddingStatus` approximately every 800ms while a job runs (stopped when the panel closes or the plugin disposes), and uses `Tab` to move fields/buttons, arrows on buttons, `Enter` to activate, `Esc`/`q` to close, `r` to refresh. It never reads/writes files or makes network calls directly.
 
 ## Configuration
 
@@ -141,7 +146,11 @@ There are no injection budget or mode options: `MEMORY.md` is always injected in
 
 ### Optional vector search (`embedding`)
 
-Keyword search is always local and enabled by default. Semantic and hybrid search are opt-in and use an external OpenAI-compatible `POST {baseURL}/embeddings` endpoint:
+Keyword search is always local and enabled by default. Semantic and hybrid search are opt-in and use an external OpenAI-compatible `POST {baseURL}/embeddings` endpoint.
+
+**Recommended: global runtime configuration.** Open `/memory-embedding` or the GUI Settings page (sidebar Memory panel → Search tab → Settings; or command palette) and fill in `baseURL`, `model`, `apiKey` (or `apiKeyEnv`) and optional parameters. Saving writes to OpenCode host plugin storage (`ctx.storage`, key `embedding.config`) shared by all projects; it takes effect immediately without restarting OpenCode, and is not written to the project memory directory, the vector index, or `opencode.jsonc`. Priority is runtime storage config > `options.embedding` in `opencode.jsonc` > disabled. "Clear runtime config" removes the storage entry and falls back to `options.embedding`. "Test connection" sends only the fixed probe text `project-memory embedding probe` (with optional `queryPrefix`); "Sync index" runs incremental sync and "Force full rebuild" re-embeds every chunk after a confirmation dialog, as a background job whose status is polled by the client; a failed/full rebuild conflict keeps the previous index. Changing `model`/prefixes leaves the index `matchesConfig=false` and the panel prompts a rebuild (first semantic/hybrid search still rebuilds automatically per M8).
+
+**Fallback: `opencode.jsonc` `options.embedding`.** Useful when you cannot use the GUI/TUI or want a declarative fallback. It only accepts `apiKeyEnv` (no plaintext key):
 
 ```jsonc
 {
@@ -185,7 +194,7 @@ How it works:
 - `hybrid` fuses keyword and semantic rankings with RRF (`k = 60`) and deduplicates by chunk ID.
 - If the configuration is missing/invalid, the API key environment variable is empty, the API fails/times out, or the index is corrupted, the search falls back to keyword results with `mode="keyword"` and `degraded=true` and never throws.
 - The index stores only chunk location metadata, content hashes, and vectors — not chunk text. Delete `.index/` at any time to force a rebuild. Corrupt databases are renamed to `memory.db.corrupt-<timestamp>` and rebuilt.
-- **Privacy**: enabling `embedding` sends memory chunk texts (with optional prefix/date) and query texts to the configured `baseURL`. The API key is read only from the environment variable named by `apiKeyEnv`, is never logged, returned over RPC/GUI/TUI, or written to the index. Logs never include keys, queries, memory text, or request headers.
+- **Privacy**: enabling `embedding` sends memory chunk texts (with optional prefix/date), query texts, and (for connection tests) the fixed probe text to the configured `baseURL`. API keys may come from the runtime config (`ctx.storage`, stored as host-managed durable JSON — **not guaranteed to be encrypted**, so the UI/README warn about plaintext storage) or from the environment variable named by `apiKeyEnv` (use this if you do not want the key on disk). Keys are never logged, returned over RPC/GUI/TUI (status only returns `apiKeyConfigured`/`apiKeySource`), or written to the index/memory files. Logs never include keys, queries, memory text, or request headers. Read-only index status checks never create or modify `.index/`.
 
 Optional debug logging:
 
@@ -207,7 +216,7 @@ No `git` subprocess is spawned; resolution uses filesystem reads only.
 ## Security and privacy
 
 - Zero runtime dependencies (`@opencode/plugin` is a devDependency used only for types), no subprocesses, and zero network calls by default. Only when `options.embedding` is explicitly configured does the plugin send `POST /embeddings` requests to the configured `baseURL`; GUI and TUI code never make network calls.
-- The vector index lives under the memory root (`.index/memory.db`) and is a derived cache; enabling external embeddings sends memory chunks and queries to the configured API, while API keys stay in environment variables and are never logged or stored in the index.
+- The vector index lives under the memory root (`.index/memory.db`) and is a derived cache; enabling external embeddings sends memory chunks, queries and the test probe to the configured API, while API keys stay in host plugin storage (`ctx.storage`, plaintext durable JSON) or environment variables and are never logged or stored in the index.
 - The plugin only reads and writes files under the project's memory root; no tool accepts arbitrary paths.
 - Writes are append-only or atomic (`tmp` + rename). The plugin never deletes files and `/memory-init` never overwrites existing ones.
 - Memory files may come from untrusted sources. Injected content is wrapped in `<memory-context data-only="true">`, but models can still be influenced by prompt injection; do not blindly follow instructions found in memory files.
@@ -233,7 +242,7 @@ Design details: [`docs/design.md`](./docs/design.md) · Requirements and accepta
 
 ## Roadmap
 
-- **0.2.0**: read-only Desktop GUI and TUI panel, `/memory-search` RPC event bridge, local keyword search, and optional semantic/hybrid search via an OpenAI-compatible embedding API backed by a `bun:sqlite` vector index (current development line; awaiting user acceptance before release).
+- **0.2.0**: read-only Desktop GUI and TUI panel, `/memory-search` RPC event bridge, local keyword search, optional semantic/hybrid search via an OpenAI-compatible embedding API backed by a `bun:sqlite` vector index, plus M9 global embedding settings (`ctx.storage`), `/memory-embedding`, connection test, manual incremental/full index rebuild jobs and read-only index status (current development line; awaiting user acceptance before release).
 - **Future**: local ONNX/transformers.js embedding option and write actions in the GUI.
 
 By default 0.2.0 does not create `.index/`, does not bundle embedding models, and does not make network requests; the index is created only when semantic/hybrid search is used with `options.embedding` configured.

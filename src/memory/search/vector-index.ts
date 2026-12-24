@@ -51,6 +51,14 @@ export interface VectorIndexConfig {
   readonly queryPrefix: string
 }
 
+/** 同步/重建进度回调：processed 为已处理 chunk 数，total 为本次总 chunk 数。 */
+export type VectorIndexProgress = (processed: number, total: number) => void
+
+/** syncVectorIndex / rebuildVectorIndex 的可选参数。 */
+export interface VectorIndexOptions {
+  readonly onProgress?: VectorIndexProgress
+}
+
 interface ExistingRow {
   readonly chunk_id: string
   readonly path: string
@@ -217,6 +225,37 @@ function fingerprintMatches(
   return true
 }
 
+/** 构造索引指纹对应的 meta 键值（version/provider/model/chunker/passage_prefix/query_prefix）。 */
+export function expectedVectorMeta(config: VectorIndexConfig): Record<string, string> {
+  return {
+    version: INDEX_VERSION,
+    provider: PROVIDER_ID,
+    model: config.model,
+    chunker: CHUNKER_VERSION,
+    passage_prefix: config.passagePrefix,
+    query_prefix: config.queryPrefix,
+  }
+}
+
+/** 读取 meta 中的合法维度：必须是正整数；缺失或非法返回 undefined。 */
+export function validVectorDim(meta: ReadonlyMap<string, string>): number | undefined {
+  const raw = meta.get("dim")
+  if (raw === undefined) return undefined
+  const value = Number(raw)
+  return Number.isInteger(value) && value > 0 ? value : undefined
+}
+
+/**
+ * 只读判断索引 meta 是否与当前配置匹配：要求指纹键全部一致且 dim 合法。
+ * 供索引状态查询使用（不创建/不修改数据库）。
+ */
+export function vectorIndexMatchesConfig(
+  meta: ReadonlyMap<string, string>,
+  config: VectorIndexConfig,
+): boolean {
+  return fingerprintMatches(meta, expectedVectorMeta(config)) && validVectorDim(meta) !== undefined
+}
+
 /** 读取单文件 mtime+size，缺失视为 0:0；与 WAL 一起构成缓存签名。 */
 async function statSignature(path: string): Promise<string> {
   try {
@@ -295,9 +334,10 @@ export async function syncVectorIndex(
   chunks: readonly MemoryChunk[],
   provider: EmbeddingProvider,
   config: VectorIndexConfig,
+  options: VectorIndexOptions = {},
 ): Promise<Map<string, Float32Array>> {
   const dbPath = vectorIndexPath(paths)
-  return withIndexLock(dbPath, () => syncLocked(dbPath, chunks, provider, config))
+  return withIndexLock(dbPath, () => syncLocked(dbPath, chunks, provider, config, options))
 }
 
 async function syncLocked(
@@ -305,18 +345,12 @@ async function syncLocked(
   chunks: readonly MemoryChunk[],
   provider: EmbeddingProvider,
   config: VectorIndexConfig,
+  options: VectorIndexOptions,
 ): Promise<Map<string, Float32Array>> {
   const currentIds = new Set(chunks.map((chunk) => chunk.id))
 
   return withDatabase(dbPath, async (db) => {
-    const expected: Record<string, string> = {
-      version: INDEX_VERSION,
-      provider: PROVIDER_ID,
-      model: config.model,
-      chunker: CHUNKER_VERSION,
-      passage_prefix: config.passagePrefix,
-      query_prefix: config.queryPrefix,
-    }
+    const expected = expectedVectorMeta(config)
 
     const meta = readMeta(db)
     let fingerprintReset = false
@@ -393,10 +427,26 @@ async function syncLocked(
     const skipped = new Set<string>()
     let work: PendingItem[] = pending
     let dimensionReset = false
+    if (work.length === 0 && chunks.length > 0) options.onProgress?.(chunks.length, chunks.length)
     for (let pass = 0; pass < 2; pass++) {
       if (work.length === 0) break
 
-      const rawVectors = await provider.embed(work.map((item) => item.text))
+      const progressBase = chunks.length - work.length
+      let progressReported = false
+      const reportProgress = (processed: number, total: number): void => {
+        progressReported = true
+        options.onProgress?.(
+          Math.min(chunks.length, progressBase + Math.min(processed, total)),
+          chunks.length,
+        )
+      }
+      const rawVectors = await provider.embed(
+        work.map((item) => item.text),
+        {
+          onProgress: (processed, total) => reportProgress(processed, total),
+        },
+      )
+      if (!progressReported && chunks.length > 0) reportProgress(work.length, work.length)
       if (rawVectors.length !== work.length) {
         throw new Error("embedding 返回数量与输入不一致")
       }
@@ -552,4 +602,126 @@ async function syncLocked(
     vectorCache.set(dbPath, { signature, configKey, vectors: loaded })
     return loaded
   })
+}
+
+/**
+ * 强制全量重建索引：不区分 hash 是否相同，所有当前 chunks 全部重新 embedding。
+ *
+ * 关键约束：
+ * - embedding 在写锁之外完成，避免长时间阻塞搜索；最终校验与写事务持有同一 dbPath 的锁；
+ * - 写锁内重新加载源 chunks 并校验 ID 与 content_hash 集合与快照一致，不一致直接失败，
+ *   不写入半成品，旧索引保持不变；
+ * - 写事务清空并重写 meta/chunks（含 dim 与指纹）；零向量 chunk 跳过并 warn；
+ * - 任一步失败抛错，旧索引不变（embedding 成功但校验失败也不会改动旧索引）。
+ */
+export async function rebuildVectorIndex(
+  paths: MemoryPaths,
+  loadChunks: () => Promise<readonly MemoryChunk[]>,
+  provider: EmbeddingProvider,
+  config: VectorIndexConfig,
+  options: VectorIndexOptions = {},
+): Promise<Map<string, Float32Array>> {
+  const snapshot = await loadChunks()
+  const expected = expectedVectorMeta(config)
+  const items: PendingItem[] = snapshot.map((chunk) => {
+    const text = embeddingText(chunk, config.passagePrefix)
+    return { chunk, text, hash: contentHash(text) }
+  })
+
+  const embedded = new Map<string, Float32Array>()
+  const skipped = new Set<string>()
+  let dim: number | undefined
+
+  if (items.length > 0) {
+    let progressReported = false
+    const rawVectors = await provider.embed(
+      items.map((item) => item.text),
+      {
+        onProgress: (processed, total) => {
+          progressReported = true
+          options.onProgress?.(Math.min(processed, total), items.length)
+        },
+      },
+    )
+    if (!progressReported) options.onProgress?.(items.length, items.length)
+    if (rawVectors.length !== items.length) {
+      throw new Error("embedding 返回数量与输入不一致")
+    }
+    const rawDim = rawVectors[0]?.length ?? 0
+    if (rawDim === 0) throw new Error("embedding 返回空向量")
+    for (const vector of rawVectors) {
+      if (vector.length !== rawDim) throw new Error("embedding 向量维度不一致")
+    }
+    dim = rawDim
+    items.forEach((item, index) => {
+      const normalized = normalizeChunkVector(item.chunk, rawVectors[index] ?? [])
+      if (normalized) embedded.set(item.chunk.id, normalized)
+      else skipped.add(item.chunk.id)
+    })
+  }
+
+  const dbPath = vectorIndexPath(paths)
+  return withIndexLock(dbPath, () =>
+    withDatabase(dbPath, async (db) => {
+      // 写锁内重新读取当前记忆，校验快照未变化；不一致时任务失败且不写半成品。
+      const current = await loadChunks()
+      const currentHashes = new Map<string, string>()
+      for (const chunk of current) {
+        const text = embeddingText(chunk, config.passagePrefix)
+        currentHashes.set(chunk.id, contentHash(text))
+      }
+      const snapshotHashes = new Map(items.map((item) => [item.chunk.id, item.hash]))
+      let changed = current.length !== items.length || currentHashes.size !== snapshotHashes.size
+      if (!changed) {
+        for (const [id, hash] of snapshotHashes) {
+          if (currentHashes.get(id) !== hash) {
+            changed = true
+            break
+          }
+        }
+      }
+      if (changed) {
+        throw new Error("记忆内容在重建期间发生变化，请重试")
+      }
+
+      const now = Date.now()
+      const upsertStatement = db.query(
+        `INSERT INTO chunks (chunk_id, path, start_line, end_line, heading, date, content_hash, vector, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      const write = db.transaction(() => {
+        db.exec("DELETE FROM chunks")
+        db.exec("DELETE FROM meta")
+        writeMeta(db, {
+          ...expected,
+          ...(dim === undefined ? {} : { dim: String(dim) }),
+        })
+        for (const item of items) {
+          const vector = embedded.get(item.chunk.id)
+          if (!vector) continue
+          const bytes = new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength)
+          upsertStatement.run(
+            item.chunk.id,
+            item.chunk.path,
+            item.chunk.lines[0],
+            item.chunk.lines[1],
+            item.chunk.heading ?? null,
+            item.chunk.date ?? null,
+            item.hash,
+            bytes,
+            now,
+          )
+        }
+      })
+      write()
+
+      if (skipped.size > 0) {
+        log.warn(`全量重建跳过了 ${skipped.size} 个无法向量化的 chunk`)
+      }
+      const signature = await fileSignature(dbPath)
+      const configKey = JSON.stringify(expected)
+      vectorCache.set(dbPath, { signature, configKey, vectors: new Map(embedded) })
+      return new Map(embedded)
+    }),
+  )
 }

@@ -48,3 +48,31 @@
 | AC-32 | 通过 | 删除 `.index/` 后再次 `semantic` 搜索自动重建索引并返回 3 条命中，`mode="semantic"`、`degraded=false` |
 
 > 自动化覆盖：`bun run check`（183 个测试、根/TUI/GUI tsc、Prettier、GUI bundle 检查）全绿；`test/tool.test.ts` 另以本地 `Bun.serve` mock 验证插件配置 → `memory_search` 工具 semantic/hybrid 非降级路径。
+
+## 2026-12-24 · M9 全局向量配置与手动重建索引 · 自动化 + 本地 mock 服务
+
+> M9 的自动化测试全部使用 fake provider / fake storage / 本地 `Bun.serve` 127.0.0.1 随机端口 mock，未访问真实外部网络；运行 `bun run check` 覆盖 244 tests + 根/TUI/GUI tsc + Prettier + GUI bundle 检查，全绿。
+
+| AC | 结果 | 依据 |
+|---|---|---|
+| AC-33 | 通过（服务端/状态） | `test/embedding-rpc.test.ts`：未配置时 `embeddingStatus` 返回 configured=false/source=disabled；`test/index-status.test.ts`：索引不存在返回 `exists:false` 且不创建 `.index/`；`/memory-embedding` 命令只发 `embeddingRequested`，GUI/TUI 面板渲染由类型检查与控制器测试覆盖，真实界面待验收确认 |
+| AC-34 | 通过 | `test/embedding-rpc.test.ts` 与 `test/tool.test.ts`：保存运行时配置（storage 优先于 options）后下一次 RPC `search` / `memory_search` 立即使用新 baseURL/model/apiKey，无需重启；响应/状态 JSON 不含 key 值 |
+| AC-35 | 通过 | `test/embedding-config.test.ts`、`test/embedding-rpc.test.ts`、`test/gui-embedding-controller.test.ts`、`test/tui-embedding-state.test.ts`：apiKey 留空保留、`clearApiKey:true` 清除、清除运行时配置回退 options；`apiKeyEnv` 来源识别 |
+| AC-36 | 通过 | `test/embedding-rpc.test.ts`：`testEmbedding` 只发送 `project-memory embedding probe`；成功返回 dim/elapsedMs，请求失败返回 `ok:false` 且 key 被替换为 `***`；未配置/密钥缺失返回 `not_configured` |
+| AC-37 | 通过 | `test/embedding-jobs.test.ts`、`test/vector-rebuild.test.ts`、`test/embedding-rpc.test.ts`：后台 incremental/full 任务、运行中返回已有任务去重、进度回调、全量重新 embedding 全部 chunk、失败/快照冲突保留旧索引；GUI/TUI 控制器测试覆盖 800ms 轮询与确认框 |
+| AC-38 | 通过 | `test/index-status.test.ts`：不存在不创建 `.index/`；存在时读取 chunks/dim/model/updatedAt/matchesConfig；缺 dim/配置变化不匹配；损坏文件返回 `corrupt:true` 且不重命名/不重建 |
+| AC-39 | 通过 | `test/embedding-rpc.test.ts`、`test/gui-embedding-controller.test.ts`、`test/tui-embedding-state.test.ts`：保存新 model/prefix 后 `matchesConfig=false`，保存提示需要重建；首次 semantic/hybrid 搜索仍按 M8 指纹失效自动重建（`test/vector-index.test.ts`） |
+| AC-40 | 通过 | 自动化断言：RPC 状态/保存响应、命令事件、任务错误、测试连接错误均不含 API key；`test/index-status.test.ts`/`test/vector-index.test.ts` 检查索引仅含 meta/定位元数据/hash/向量；`test/static.test.ts` 校验零依赖、网络边界与 env 读取限制 |
+| AC-41 | 通过 | `test/command-embedding.test.ts`：`/memory-embedding` 无参数或带任意文本均只发 `embeddingRequested`，不调用 `synthetic`/`prompt`；emit 失败记录日志并重发错误事件；插件仅注册唯一配置命令 `/memory-embedding` |
+
+> 待用户验收确认项：Windows Desktop Settings 页/状态条/事件打开与真实 TUI `project-memory.embedding` 面板交互；真实本地 llamacpp 网关的测试连接、重建与语义检索已在上方验证。
+>
+> 2026-12-24 追加验证：`testEmbedding` 传入未保存的表单草稿（baseURL + 表单 apiKey，model 留空）时可在真实网关返回 `{ ok:true, elapsedMs, models:["Qwen3-Embedding-0.6B-Q8_0","bge-m3-Q8_0"] }` 且不写 storage；只传 baseURL/model 且 apiKey 留空时会保留已保存的 key 并完成探针（dim=1024）。`bun run check` 250 tests 全绿。
+
+> 真实网关验证（2026-12-24，WSL 网关转发到 Windows llamacpp 本地 OpenAI 兼容服务；地址与 API key 按用户要求未写入仓库）：通过运行中的 OpenCode 2.6.7 服务用真实 RPC 验证：
+> - `ctx.storage` 可用（`embeddingStatus.config.storageAvailable=true`），`saveEmbeddingConfig` 写入宿主 SQLite `kv` 表 `plugin:<plugin-id-hex>:embedding.config`（持久化，重启保留），响应不含 key；
+> - `testEmbedding` 只发固定探针，返回 `{ ok:true, dim:1024, elapsedMs }`；
+> - `Qwen3-Embedding-0.6B-Q8_0`：保存后立即 `reindexEmbedding`（incremental 与 full 均完成，42 chunks / 1024 维、`matchesConfig=true`），`search` semantic 返回 `mode="semantic"`、`degraded=false` 与合理命中；检查 RPC 响应与 `.index/memory.db` 无 API key；
+> - 踩坑记录：该 llamacpp 服务的 `bge-m3-Q8_0` 物理 batch size 为 512，长中文 chunk（>512 tokens）会返回 HTTP 500；`Qwen3-Embedding-0.6B-Q8_0` 可正常处理当前全部 chunk，因此实际运行时配置最终选择了后者（未写入代码/文档）。
+
+> 2026-12-24 追加交互改进（GUI）：填写 URL + API key 后自动防抖测试并拉取模型列表，测试按钮移到模型下拉框之后；清除运行时配置前弹窗确认；同步索引/强制全量重建前自动保存未提交表单。相关行为由 `gui-embedding-controller` 单测覆盖。

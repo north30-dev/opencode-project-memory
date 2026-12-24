@@ -1,31 +1,63 @@
 /**
  * OpenAI 兼容 EmbeddingProvider。
  *
- * 仅在用户显式配置 `options.embedding` 后启用；按 `batchSize` 分批调用
- * `POST {baseURL}/embeddings`，支持超时（AbortController）与对网络错误/超时/429/5xx 的重试。
- * 安全约束：API key 只从环境变量读取；日志与错误信息不得包含 key、请求头、响应体、
- * query 或记忆正文；所有网络调用只允许发往配置的 baseURL。
+ * 仅在用户显式配置 embedding（`ctx.storage` 运行时配置或 `options.embedding` 兜底）后启用；
+ * 按 `batchSize` 分批调用 `POST {baseURL}/embeddings`，支持超时（AbortController）与对
+ * 网络错误/超时/429/5xx 的重试。
+ * 安全约束：API key 可来自宿主插件存储或环境变量；日志与错误信息不得包含 key、请求头、
+ * 响应体、query 或记忆正文；所有网络调用只允许发往配置的 baseURL。
  */
 import { log } from "../../log.ts"
-import type { EmbeddingOptions } from "../../options.ts"
-import type { EmbeddingProvider } from "./types.ts"
+import type { EmbeddingProvider, EmbedOptions } from "./types.ts"
 
 /** 可注入的 fetch 实现，测试用 fake 替换，避免真实网络请求。 */
 export type EmbeddingFetch = (input: string, init?: RequestInit) => Promise<Response>
 
-/** provider 构造参数（apiKey 已解析，不来自日志/索引）。 */
-export interface OpenAIEmbeddingConfig {
+/**
+ * provider 构造参数：同时兼容旧的 `options.embedding`（只有 apiKeyEnv）
+ * 与 `ctx.storage` 运行时配置（可直接带 apiKey，优先级高于 apiKeyEnv）。
+ */
+export interface EmbeddingProviderConfig {
   readonly baseURL: string
   readonly model: string
+  /** 运行时配置直接填写的 API key；非空时优先于 apiKeyEnv。 */
   readonly apiKey?: string
+  /** 环境变量名；未设置且没有 apiKey 时不发 Authorization 头（本地服务可用）。 */
+  readonly apiKeyEnv?: string
   readonly batchSize: number
   readonly timeoutMs: number
   readonly maxRetries: number
 }
 
+/** 旧名保留为别名：`options.embedding` 解析结果结构上就是不带 apiKey 的 provider 配置。 */
+export type OpenAIEmbeddingConfig = EmbeddingProviderConfig
+
 export interface EmbeddingProviderDeps {
   readonly fetch?: EmbeddingFetch
   readonly env?: Record<string, string | undefined>
+}
+
+/** 读取环境变量中的非空 API key；只有本模块与 log.ts 允许直接访问 process.env。 */
+export function getEmbeddingEnvValue(
+  name: string,
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  const value = env[name]
+  return typeof value === "string" && value.trim() !== "" ? value : undefined
+}
+
+/** 规范化用户输入的 API key：去首尾空白，并兼容误粘贴的 `Bearer ` 前缀。 */
+export function normalizeEmbeddingApiKey(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(/^bearer\s+/i, "").trim()
+}
+
+/** 判断环境变量中是否存在非空 API key；env 缺省时读取 process.env。 */
+export function hasEmbeddingEnvKey(
+  name: string,
+  env?: Record<string, string | undefined>,
+): boolean {
+  return getEmbeddingEnvValue(name, env) !== undefined
 }
 
 /**
@@ -120,7 +152,7 @@ export class OpenAICompatibleEmbeddingProvider implements EmbeddingProvider {
     this.fetchImpl = fetchImpl
   }
 
-  async embed(texts: readonly string[]): Promise<number[][]> {
+  async embed(texts: readonly string[], options?: EmbedOptions): Promise<number[][]> {
     if (texts.length === 0) return []
 
     const results: number[][] = []
@@ -133,6 +165,7 @@ export class OpenAICompatibleEmbeddingProvider implements EmbeddingProvider {
         else if (vector.length !== dimension) throw new Error("embedding 向量维度不一致")
       }
       results.push(...vectors)
+      options?.onProgress?.(Math.min(start + batch.length, texts.length), texts.length)
     }
     return results
   }
@@ -229,19 +262,22 @@ function safeNetworkReason(error: unknown): string {
 
 /**
  * 根据解析后的配置创建 provider。
- * 若配置了 apiKeyEnv 但环境变量缺失/为空则抛错（由 searchMemory 捕获并降级关键词）；
- * 错误文案只包含环境变量名，不包含任何密钥值。
+ * 若配置了 apiKey 则优先使用；否则按 apiKeyEnv 读取环境变量，缺失/为空则抛错
+ * （由 searchMemory 捕获并降级关键词）；错误文案只包含环境变量名，不包含任何密钥值。
  */
 export function createEmbeddingProvider(
-  options: EmbeddingOptions,
+  config: EmbeddingProviderConfig,
   deps: EmbeddingProviderDeps = {},
 ): OpenAICompatibleEmbeddingProvider {
   const env = deps.env ?? process.env
   let apiKey: string | undefined
-  if (options.apiKeyEnv !== undefined) {
-    const value = env[options.apiKeyEnv]
-    if (typeof value !== "string" || value.trim() === "") {
-      throw new Error(`embedding API key 环境变量 ${options.apiKeyEnv} 未设置或为空`)
+  const directKey = config.apiKey === undefined ? "" : normalizeEmbeddingApiKey(config.apiKey)
+  if (directKey !== "") {
+    apiKey = directKey
+  } else if (config.apiKeyEnv !== undefined) {
+    const value = getEmbeddingEnvValue(config.apiKeyEnv, env)
+    if (value === undefined) {
+      throw new Error(`embedding API key 环境变量 ${config.apiKeyEnv} 未设置或为空`)
     }
     apiKey = value
   }
@@ -249,13 +285,117 @@ export function createEmbeddingProvider(
   const fetchImpl: EmbeddingFetch = deps.fetch ?? ((input, init) => fetch(input, init))
   return new OpenAICompatibleEmbeddingProvider(
     {
-      baseURL: options.baseURL,
-      model: options.model,
+      baseURL: config.baseURL,
+      model: config.model,
       ...(apiKey === undefined ? {} : { apiKey }),
-      batchSize: options.batchSize,
-      timeoutMs: options.timeoutMs,
-      maxRetries: options.maxRetries,
+      batchSize: config.batchSize,
+      timeoutMs: config.timeoutMs,
+      maxRetries: config.maxRetries,
     },
     fetchImpl,
   )
+}
+
+/**
+ * 从 `/models` 返回的模型 ID 列表中筛选嵌入模型候选。
+ * 采用跨 provider 的保守命名启发式：包含 embed/embedding，或包含常见嵌入模型家族
+ * （bge/e5/gte/m3/nomic/jina/mxbai/voyage/snowflake/arctic/instructor/sentence 等），
+ * 排除明显的对话/OCR/其它模型；保留原顺序并去重。
+ */
+export function filterEmbeddingModels(ids: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const raw of ids) {
+    const id = raw.trim()
+    if (id === "" || seen.has(id)) continue
+    const lower = id.toLowerCase()
+    const matched =
+      lower.includes("embed") ||
+      /(?:^|[-_/.])(?:bge|e5|gte|m3|nomic|jina|mxbai|voyage|snowflake|arctic|instructor|sentence)(?:$|[-_/.])/i.test(
+        lower,
+      )
+    if (!matched) continue
+    seen.add(id)
+    result.push(id)
+  }
+  return result
+}
+
+/** 从兼容 OpenAI 的 `/models` 响应中提取模型 ID（防御性解析）。 */
+function parseModelIds(payload: unknown): string[] {
+  let items: unknown[] = []
+  if (Array.isArray(payload)) items = payload
+  else if (typeof payload === "object" && payload !== null) {
+    const data = (payload as Record<string, unknown>).data
+    if (Array.isArray(data)) items = data
+    else if (Array.isArray((payload as Record<string, unknown>).models)) {
+      items = (payload as Record<string, unknown>).models as unknown[]
+    }
+  }
+  const ids: string[] = []
+  for (const item of items) {
+    if (typeof item === "string" && item.trim() !== "") ids.push(item.trim())
+    else if (typeof item === "object" && item !== null) {
+      const id = (item as Record<string, unknown>).id
+      if (typeof id === "string" && id.trim() !== "") ids.push(id.trim())
+    }
+  }
+  return ids
+}
+
+/**
+ * 向 `${baseURL}/models` 发送带超时的 GET 请求并返回筛选后的嵌入模型 ID。
+ * 与 embeddings 请求使用同一 baseURL/API key 解析规则；错误文案不含 key/请求头/响应体。
+ */
+export async function fetchEmbeddingModels(
+  config: EmbeddingProviderConfig,
+  deps: EmbeddingProviderDeps = {},
+): Promise<string[]> {
+  const env = deps.env ?? process.env
+  let apiKey: string | undefined
+  const directKey = config.apiKey === undefined ? "" : normalizeEmbeddingApiKey(config.apiKey)
+  if (directKey !== "") apiKey = directKey
+  else if (config.apiKeyEnv !== undefined) {
+    const value = getEmbeddingEnvValue(config.apiKeyEnv, env)
+    if (value === undefined) {
+      throw new Error(`embedding API key 环境变量 ${config.apiKeyEnv} 未设置或为空`)
+    }
+    apiKey = value
+  }
+
+  const baseURL = config.baseURL.replace(/\/+$/, "")
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), config.timeoutMs)
+  const headers: Record<string, string> = { Accept: "application/json" }
+  if (apiKey !== undefined) headers.Authorization = `Bearer ${apiKey}`
+  const fetchImpl: EmbeddingFetch = deps.fetch ?? ((input, init) => fetch(input, init))
+  try {
+    let response: Response
+    try {
+      response = await fetchImpl(`${baseURL}/models`, {
+        method: "GET",
+        headers,
+        signal: controller.signal,
+        redirect: "error",
+      })
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error("获取模型列表超时")
+      throw new Error(`获取模型列表网络错误：${safeNetworkReason(error)}`)
+    }
+    if (!response.ok) {
+      log.debug(`models 请求失败 model列表 status=${response.status}`)
+      throw new Error(`获取模型列表失败：HTTP ${response.status}`)
+    }
+    let payload: unknown
+    try {
+      payload = await response.json()
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error("获取模型列表超时")
+      throw new Error("模型列表响应不是合法 JSON")
+    }
+    log.debug(`models 请求成功 status=${response.status}`)
+    return filterEmbeddingModels(parseModelIds(payload))
+  } finally {
+    clearTimeout(timer)
+  }
 }

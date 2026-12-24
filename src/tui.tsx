@@ -6,7 +6,7 @@
  * 交互式编辑态，带查询词则直接展示结果。面板只读，不直接访问文件系统，
  * 所有数据都经宿主生成的 OpenCode client 回到服务端。
  */
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context, PanelInput } from "@opencode/plugin/tui/context"
 import type { InputRenderable, ScrollBoxRenderable } from "@opentui/core"
@@ -24,6 +24,20 @@ import {
   TUI_SEARCH_SCOPES,
 } from "./tui/state.ts"
 import type { TuiSearchController, TuiSearchState } from "./tui/state.ts"
+import {
+  createTuiEmbeddingController,
+  initialTuiEmbeddingState,
+  parseTuiEmbeddingEvent,
+  TUI_EMBEDDING_BUTTONS,
+  TUI_EMBEDDING_FIELDS,
+  TUI_EMBEDDING_PANEL_NAME,
+} from "./tui/embedding-state.ts"
+import type {
+  TuiEmbeddingButton,
+  TuiEmbeddingController,
+  TuiEmbeddingField,
+  TuiEmbeddingState,
+} from "./tui/embedding-state.ts"
 
 /** 面板内键盘焦点区域：结果区、查询框或三个选项字段。 */
 type SearchFocus = "panel" | "query" | "mode" | "scope"
@@ -53,6 +67,41 @@ export default Plugin.define({
     const controller: TuiSearchController = createTuiSearchController({
       search: (request) => rpc.search(request, rpcOptions()),
       onChange: (next) => setState(next),
+    })
+
+    const [embeddingState, setEmbeddingState] = createSignal<TuiEmbeddingState>(
+      initialTuiEmbeddingState(),
+    )
+    const embeddingController: TuiEmbeddingController = createTuiEmbeddingController({
+      status: (sessionID) => rpc.embeddingStatus({ sessionID }, rpcOptions()),
+      save: (input) =>
+        rpc.saveEmbeddingConfig(
+          input as Parameters<typeof rpc.saveEmbeddingConfig>[0],
+          rpcOptions(),
+        ),
+      clear: (input) =>
+        rpc.clearEmbeddingConfig(
+          input as Parameters<typeof rpc.clearEmbeddingConfig>[0],
+          rpcOptions(),
+        ),
+      test: (input) =>
+        rpc.testEmbedding(input as Parameters<typeof rpc.testEmbedding>[0], rpcOptions()),
+      reindex: (input) =>
+        rpc.reindexEmbedding(input as Parameters<typeof rpc.reindexEmbedding>[0], rpcOptions()),
+      confirm: (title, message) =>
+        context.ui.dialog.confirm({
+          title,
+          message,
+          label: { confirm: "确认重建", cancel: "取消" },
+        }),
+      onChange: (next) => setEmbeddingState(next),
+      toast: (variant, message) => {
+        context.ui.toast.show({
+          title: "项目记忆",
+          message,
+          variant: variant === "error" ? "error" : variant,
+        })
+      },
     })
 
     /** 渲染回调的命中元素 id；同时用于键盘选中项自动滚动到可见位置。 */
@@ -452,10 +501,399 @@ export default Plugin.define({
       )
     }
 
+    const embeddingFieldPlaceholder = (field: TuiEmbeddingField): string => {
+      if (field === "baseURL") return "https://api.example.com/v1"
+      if (field === "model") return "text-embedding-3-small"
+      if (field === "apiKey") return "API key（留空保持不变）"
+      if (field === "apiKeyEnv") return "环境变量名（可选）"
+      if (field === "batchSize") return "32"
+      if (field === "timeoutMs") return "30000"
+      if (field === "maxRetries") return "1"
+      if (field === "minScore") return "0.2"
+      return ""
+    }
+
+    const embeddingButtonLabel = (button: TuiEmbeddingButton): string => {
+      if (button === "save") return "保存"
+      if (button === "clearApiKey") return "清除 API key"
+      if (button === "clearConfig") return "清除运行时配置"
+      if (button === "test") return "测试连接"
+      if (button === "sync") return "同步索引"
+      if (button === "fullReindex") return "强制全量重建"
+      return "刷新"
+    }
+
+    // 定义在 setup 内以捕获 context/controller/state，避免额外全局状态导致多实例串扰。
+    function EmbeddingPanel(props: { readonly panel: PanelInput }) {
+      const theme = context.theme
+      const accent = theme.hue.accent[500]
+      const border = theme.border.base
+      const raised = theme.background.raised.base
+      const [scrollboxEl, setScrollboxEl] = createSignal<ScrollBoxRenderable>()
+
+      onMount(() => {
+        if (!props.panel.focused) props.panel.focus()
+      })
+      // 面板关闭/地形切换时停止后台任务轮询。
+      onCleanup(() => embeddingController.stopPolling())
+
+      const isButtonFocus = () =>
+        (TUI_EMBEDDING_BUTTONS as readonly string[]).includes(embeddingState().focus)
+
+      /** 点击字段/按钮时先让宿主面板取得输入焦点。 */
+      const activate = () => {
+        if (!props.panel.focused) props.panel.focus()
+      }
+
+      context.keymap.layer(() => {
+        const focus = embeddingState().focus
+        const buttonFocus = (TUI_EMBEDDING_BUTTONS as readonly string[]).includes(focus)
+        const commands = [
+          {
+            id: "project.memory.embedding.tab",
+            title: "切换配置字段",
+            bind: "tab",
+            run: () => {
+              activate()
+              embeddingController.focusNext()
+            },
+          },
+          {
+            id: "project.memory.embedding.close",
+            title: "关闭向量检索设置",
+            bind: "escape",
+            run: () => {
+              embeddingController.stopPolling()
+              props.panel.close()
+            },
+          },
+        ]
+        if (buttonFocus) {
+          commands.push(
+            {
+              id: "project.memory.embedding.prev",
+              title: "上一个按钮",
+              bind: "left",
+              run: () => embeddingController.moveButton(-1),
+            },
+            {
+              id: "project.memory.embedding.up",
+              title: "上一个按钮",
+              bind: "up",
+              run: () => embeddingController.moveButton(-1),
+            },
+            {
+              id: "project.memory.embedding.next",
+              title: "下一个按钮",
+              bind: "right",
+              run: () => embeddingController.moveButton(1),
+            },
+            {
+              id: "project.memory.embedding.down",
+              title: "下一个按钮",
+              bind: "down",
+              run: () => embeddingController.moveButton(1),
+            },
+            {
+              id: "project.memory.embedding.activate",
+              title: "执行按钮",
+              bind: "enter",
+              run: () => embeddingController.activate(),
+            },
+            {
+              id: "project.memory.embedding.refresh",
+              title: "刷新状态",
+              bind: "r",
+              run: () => embeddingController.refresh(),
+            },
+            {
+              id: "project.memory.embedding.close-q",
+              title: "关闭向量检索设置",
+              bind: "q",
+              run: () => {
+                embeddingController.stopPolling()
+                props.panel.close()
+              },
+            },
+          )
+        }
+        return { mode: "global", priority: 100, enabled: () => props.panel.focused, commands }
+      })
+
+      const hint = () => {
+        if (isButtonFocus()) return "←/→ 或 ↑/↓ 选择按钮 · Enter 执行 · r 刷新 · Esc 关闭"
+        return "输入配置值 · Tab 切换字段/按钮 · Esc 关闭"
+      }
+
+      const configLine = () => {
+        const data = embeddingState().data
+        if (!data) return ""
+        const c = data.config
+        return `配置：${c.configured ? "已配置" : "未配置"} · 来源：${c.source} · API key：${
+          c.apiKeyConfigured ? c.apiKeySource : "未配置"
+        } · 存储：${c.storageAvailable ? "可用" : "不可用"}`
+      }
+
+      const indexLine = () => {
+        const data = embeddingState().data
+        if (!data) return ""
+        const i = data.index
+        if (!i.exists) return "索引：尚未建立"
+        return `索引：${i.corrupt ? "已损坏" : "正常"} · ${i.chunks} 片段 · ${i.dim ?? "—"} 维 · 模型 ${
+          i.model ?? "—"
+        } · ${i.matchesConfig ? "与当前配置匹配" : "需要重建"}`
+      }
+
+      const jobLine = () => {
+        const data = embeddingState().data
+        if (!data) return ""
+        const j = data.job
+        return `任务：${j.state} · 模式 ${j.mode ?? "—"} · ${j.processed}/${j.total}${
+          j.error ? ` · ${j.error}` : ""
+        }`
+      }
+
+      const testLine = () => {
+        const test = embeddingState().test
+        if (test.status === "testing") return "正在测试连接…"
+        if (test.status !== "done") return ""
+        if (test.result?.ok) {
+          const base =
+            test.result.dim !== undefined
+              ? `连接成功：${test.result.dim} 维，耗时 ${test.result.elapsedMs} ms`
+              : `连接成功，耗时 ${test.result.elapsedMs} ms`
+          return test.result.models.length > 0
+            ? `${base} · 可用嵌入模型：${test.result.models.join(", ")}`
+            : `${base} · 未发现嵌入模型`
+        }
+        return `连接测试失败：${test.error || test.result?.error || ""}`
+      }
+
+      const renderField = (field: TuiEmbeddingField) => {
+        const focused = () => props.panel.focused && embeddingState().focus === field
+        return (
+          <box flexDirection="row" gap={1} alignItems="center" flexShrink={0}>
+            <text fg={embeddingState().focus === field ? accent : theme.text.muted}>{field}</text>
+            <box
+              flexGrow={1}
+              flexShrink={1}
+              border={true}
+              borderStyle="single"
+              borderColor={embeddingState().focus === field ? accent : border}
+              paddingLeft={1}
+              paddingRight={1}
+              onMouseDown={() => {
+                activate()
+                embeddingController.setFocus(field)
+              }}
+            >
+              <input
+                focused={focused()}
+                value={embeddingState().form[field]}
+                placeholder={embeddingFieldPlaceholder(field)}
+                flexGrow={1}
+                backgroundColor={raised}
+                focusedBackgroundColor={raised}
+                textColor={theme.text.base}
+                focusedTextColor={theme.text.base}
+                placeholderColor={theme.text.faint}
+                onInput={(value: string) => embeddingController.setField(field, value)}
+                onSubmit={(value: string) => {
+                  embeddingController.setField(field, value)
+                  embeddingController.save()
+                }}
+              />
+            </box>
+          </box>
+        )
+      }
+
+      const renderButton = (button: TuiEmbeddingButton) => {
+        const focused = () => embeddingState().focus === button
+        return (
+          <text
+            fg={focused() ? accent : theme.text.muted}
+            bg={focused() ? raised : undefined}
+            onMouseDown={() => {
+              activate()
+              embeddingController.setFocus(button)
+              embeddingController.activate()
+            }}
+          >
+            {focused() ? `[${embeddingButtonLabel(button)}]` : ` ${embeddingButtonLabel(button)} `}
+          </text>
+        )
+      }
+
+      return (
+        <box
+          flexDirection="column"
+          flexGrow={1}
+          flexShrink={1}
+          minHeight={0}
+          overflow="hidden"
+          padding={1}
+          gap={1}
+          backgroundColor={theme.background.base}
+        >
+          <box flexDirection="row" justifyContent="space-between" gap={1} flexShrink={0}>
+            <text fg={theme.text.base}>项目记忆 · 向量检索设置</text>
+            <box flexDirection="row" gap={2}>
+              <text fg={theme.text.muted} onMouseDown={() => props.panel.toggleFullscreen()}>
+                [F] 全屏
+              </text>
+              <text
+                fg={theme.text.muted}
+                onMouseDown={() => {
+                  embeddingController.stopPolling()
+                  props.panel.close()
+                }}
+              >
+                [Esc] 关闭
+              </text>
+            </box>
+          </box>
+
+          <Show when={embeddingState().status === "loading" && !embeddingState().data}>
+            <text fg={theme.text.muted} flexShrink={0}>
+              正在加载 embedding 状态…
+            </text>
+          </Show>
+          <Show when={embeddingState().error !== ""}>
+            <text fg={theme.text.feedback.error.base} wrapMode="word" flexShrink={0}>
+              {embeddingState().error}
+            </text>
+          </Show>
+          <Show when={embeddingState().operationError !== ""}>
+            <text fg={theme.text.feedback.error.base} wrapMode="word" flexShrink={0}>
+              操作失败：{embeddingState().operationError}
+            </text>
+          </Show>
+          <Show when={embeddingState().notice !== ""}>
+            <text fg={theme.text.feedback.info.base} wrapMode="word" flexShrink={0}>
+              {embeddingState().notice}
+            </text>
+          </Show>
+          <Show when={testLine() !== ""}>
+            <text
+              fg={
+                embeddingState().test.result?.ok
+                  ? theme.text.feedback.success.base
+                  : theme.text.feedback.error.base
+              }
+              wrapMode="word"
+              flexShrink={0}
+            >
+              {testLine()}
+            </text>
+          </Show>
+
+          <scrollbox
+            ref={(element: ScrollBoxRenderable) => setScrollboxEl(element)}
+            flexGrow={1}
+            flexShrink={1}
+            minHeight={0}
+            scrollY={true}
+            focused={props.panel.focused && isButtonFocus()}
+            backgroundColor={theme.background.base}
+          >
+            <box flexDirection="column" gap={1} flexShrink={0}>
+              <text fg={theme.text.faint} wrapMode="word">
+                全局配置（所有项目共享，保存后立即生效）；apiKey 存入 OpenCode
+                插件存储，留空保存保持已有 key。
+              </text>
+              <For each={TUI_EMBEDDING_FIELDS}>{(field) => renderField(field)}</For>
+              <box flexDirection="row" gap={1} flexWrap="wrap">
+                <For each={TUI_EMBEDDING_BUTTONS.slice(0, 4)}>
+                  {(button) => renderButton(button)}
+                </For>
+              </box>
+              <box flexDirection="row" gap={1} flexWrap="wrap">
+                <For each={TUI_EMBEDDING_BUTTONS.slice(4)}>{(button) => renderButton(button)}</For>
+              </box>
+              <Show when={embeddingState().data}>
+                <box flexDirection="column" gap={0} flexShrink={0}>
+                  <text fg={theme.text.base} wrapMode="word">
+                    {configLine()}
+                  </text>
+                  <Show
+                    when={
+                      embeddingState().data?.config.baseURL || embeddingState().data?.config.model
+                    }
+                  >
+                    <text fg={theme.text.muted} wrapMode="word">
+                      {embeddingState().data?.config.baseURL ?? ""}
+                      {" · "}
+                      {embeddingState().data?.config.model ?? ""}
+                      {embeddingState().data?.config.apiKeyEnv
+                        ? ` · env:${embeddingState().data?.config.apiKeyEnv}`
+                        : ""}
+                    </text>
+                  </Show>
+                  <text
+                    fg={
+                      embeddingState().data?.index.corrupt ||
+                      (embeddingState().data?.index.exists &&
+                        !embeddingState().data?.index.matchesConfig)
+                        ? theme.text.feedback.warning.base
+                        : theme.text.base
+                    }
+                    wrapMode="word"
+                  >
+                    {indexLine()}
+                  </text>
+                  <Show when={embeddingState().data?.index.exists}>
+                    <text fg={theme.text.faint} wrapMode="word">
+                      {embeddingState().data?.index.path}
+                      {embeddingState().data?.index.updatedAt
+                        ? ` · 更新于 ${new Date(embeddingState().data?.index.updatedAt ?? 0).toLocaleString()}`
+                        : ""}
+                    </text>
+                  </Show>
+                  <Show
+                    when={
+                      embeddingState().data?.index.exists &&
+                      !embeddingState().data?.index.matchesConfig &&
+                      embeddingState().data?.config.configured
+                    }
+                  >
+                    <text fg={theme.text.feedback.warning.base} wrapMode="word">
+                      索引与当前配置不匹配，请同步索引或强制全量重建。
+                    </text>
+                  </Show>
+                  <text
+                    fg={
+                      embeddingState().data?.job.state === "error"
+                        ? theme.text.feedback.error.base
+                        : theme.text.base
+                    }
+                    wrapMode="word"
+                  >
+                    {jobLine()}
+                  </text>
+                </box>
+              </Show>
+            </box>
+          </scrollbox>
+
+          <text fg={theme.text.faint} flexShrink={0}>
+            {hint()}
+          </text>
+        </box>
+      )
+    }
+
     const unregisterSlot = context.ui.slot({
       append: "session.panel",
       render: (panel) => (
-        <Show when={panel.name === TUI_SEARCH_PANEL_NAME}>
+        <Show
+          when={panel.name === TUI_SEARCH_PANEL_NAME}
+          fallback={
+            <Show when={panel.name === TUI_EMBEDDING_PANEL_NAME}>
+              <EmbeddingPanel panel={panel} />
+            </Show>
+          }
+        >
           <SearchPanel panel={panel} />
         </Show>
       ),
@@ -478,10 +916,48 @@ export default Plugin.define({
       context.ui.panel.open(TUI_SEARCH_PANEL_NAME, { presentation: "panel" })
     })
 
+    // 订阅 `/memory-embedding` 事件：只处理当前 location 且当前会话匹配的事件。
+    const stopEmbeddingEvents = rpc.events.on("embeddingRequested", (event) => {
+      const parsed = parseTuiEmbeddingEvent(event.data)
+      if (!parsed) return
+
+      const localDirectory = (context.location ?? context.data.location.default()).directory
+      if (localDirectory !== "" && event.location?.directory !== localDirectory) return
+
+      const route = context.ui.router.current()
+      if (route.type !== "session" || route.sessionID !== parsed.sessionID) return
+      if (!context.data.session.get(parsed.sessionID)) return
+
+      embeddingController.handleEvent(parsed)
+      context.ui.panel.open(TUI_EMBEDDING_PANEL_NAME, { presentation: "panel" })
+    })
+
+    // 可选命令面板入口：项目记忆：向量检索设置（不注册本地 slash 命令，服务端命令已负责）。
+    context.keymap.layer(() => ({
+      mode: "global",
+      commands: [
+        {
+          id: "project.memory.embedding.open",
+          title: "项目记忆：向量检索设置",
+          palette: true,
+          bind: false,
+          run: () => {
+            const route = context.ui.router.current()
+            if (route.type === "session" && context.data.session.get(route.sessionID)) {
+              embeddingController.handleEvent({ sessionID: route.sessionID, error: "" })
+            }
+            context.ui.panel.open(TUI_EMBEDDING_PANEL_NAME, { presentation: "panel" })
+          },
+        },
+      ],
+    }))
+
     return () => {
       stopEvents()
+      stopEmbeddingEvents()
       unregisterSlot()
       controller.dispose()
+      embeddingController.dispose()
     }
   },
 })

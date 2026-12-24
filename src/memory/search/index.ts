@@ -18,6 +18,7 @@ import { isValidDate, todayLocal } from "../date.ts"
 import type { MemoryPaths } from "../paths.ts"
 import { isErrno, readFileSafe } from "../store.ts"
 import { chunkDaily, chunkMemory } from "./chunk.ts"
+import type { EmbeddingRuntimeConfig } from "./embedding-config.ts"
 import { createEmbeddingProvider } from "./embedding.ts"
 import { rrfFuse } from "./hybrid.ts"
 import { keywordProvider, keywordSearch } from "./keyword.ts"
@@ -45,7 +46,7 @@ export interface SearchRequest {
 
 /** 检索运行时依赖：embedding 配置启用向量检索；embeddingProvider 仅供测试注入假实现。 */
 export interface SearchDependencies {
-  readonly embedding?: EmbeddingOptions
+  readonly embedding?: EmbeddingOptions | EmbeddingRuntimeConfig
   readonly embeddingProvider?: EmbeddingProvider
 }
 

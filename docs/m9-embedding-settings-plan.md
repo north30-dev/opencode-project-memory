@@ -4,11 +4,13 @@
 |---|---|
 | 版本 | v1.0 |
 | 日期 | 2026-12-24 |
-| 状态 | 待开发（新会话直接按本方案实现） |
+| 状态 | 已实现（自动化测试与本地 mock 验证通过，待用户验收；不打 tag / 不发版） |
 | 前置 | M8 向量检索已完成（`docs/m8-vector-search-plan.md`） |
 | 关联文档 | [requirements.md](./requirements.md)、[design.md](./design.md)、[manual-test.md](./manual-test.md) |
 
 > 本文档是 M9 的实现蓝图。实现时如与本方案有偏差，必须同步更新本文件、`requirements.md` 与 `design.md`。
+>
+> 实现补充（与蓝图等价的细节约定）：`testEmbedding` 未配置/密钥缺失返回结构化 RPC 错误 `not_configured`，已配置但 API 请求失败返回 `{ ok:false, elapsedMs, error }`（`error` 脱敏）；`saveEmbeddingConfig` 成功返回最新 `EmbeddingStatus`，内部 resolver 结果不含 key；同项目去重时先校验配置/密钥，再在已有 running 任务时直接返回该任务（不重复创建 provider）；模块级配置缓存按宿主 `ctx.storage`（带 `scan` 方法）共享，测试替身按对象身份隔离；`ctx.storage` 在 OpenCode 2.6.7 中持久化于本地 SQLite `kv` 表（`plugin:<hex plugin id>:...` 前缀），跨重启/多 location 保留。“浏览器/Desktop/TUI 真实界面交互”仍需用户在验收时确认。
 > 发版策略：仍**不打 tag、不发版**，M9 改动记入 `CHANGELOG.md` 的 `[Unreleased]`，等待用户验收后再决定版本与发布。
 
 ---

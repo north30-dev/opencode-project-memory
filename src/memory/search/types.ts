@@ -47,6 +47,12 @@ export interface SearchProvider {
   search(chunks: readonly MemoryChunk[], query: string, limit?: number): Promise<SearchHit[]>
 }
 
+/** 嵌入调用可选的进度回调参数（重建/同步索引时用于上报批处理进度）。 */
+export interface EmbedOptions {
+  /** 每批完成后回调已处理条数与总条数；搜索路径不传该参数。 */
+  readonly onProgress?: (processed: number, total: number) => void
+}
+
 /**
  * 嵌入提供者接口：调用方只依赖 `embed` 与 `model`，不依赖具体 HTTP 实现。
  * 返回顺序必须与输入一致，每个向量为非空、有限数值数组且维度一致。
@@ -54,5 +60,5 @@ export interface SearchProvider {
 export interface EmbeddingProvider {
   readonly id: string
   readonly model: string
-  embed(texts: readonly string[]): Promise<number[][]>
+  embed(texts: readonly string[], options?: EmbedOptions): Promise<number[][]>
 }

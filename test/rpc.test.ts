@@ -128,12 +128,35 @@ describe("registerMemoryRpc", () => {
         events: Record<string, unknown>
       }
       expect(definition.id).toBe("project-memory")
-      expect(Object.keys(definition.methods).sort()).toEqual(["overview", "readDaily", "search"])
-      expect(Object.keys(definition.events).sort()).toEqual(["searchRequested", "updated"])
+      expect(Object.keys(definition.methods).sort()).toEqual([
+        "clearEmbeddingConfig",
+        "embeddingStatus",
+        "overview",
+        "readDaily",
+        "reindexEmbedding",
+        "saveEmbeddingConfig",
+        "search",
+        "testEmbedding",
+      ])
+      expect(Object.keys(definition.events).sort()).toEqual([
+        "embeddingRequested",
+        "searchRequested",
+        "updated",
+      ])
       expect(JSON.stringify(definition.events)).not.toContain('"pattern"')
       // 宿主 RPC 校验禁用 JSON Schema pattern（会直接 400），日期规则在 handler 内校验。
       expect(JSON.stringify(definition)).not.toContain('"pattern"')
-      expect(Object.keys(harness.handlers()).sort()).toEqual(["overview", "readDaily", "search"])
+      expect(JSON.stringify(definition)).not.toContain('"oneOf"')
+      expect(Object.keys(harness.handlers()).sort()).toEqual([
+        "clearEmbeddingConfig",
+        "embeddingStatus",
+        "overview",
+        "readDaily",
+        "reindexEmbedding",
+        "saveEmbeddingConfig",
+        "search",
+        "testEmbedding",
+      ])
 
       await registration.events.emit("searchRequested", {
         sessionID: "s1",

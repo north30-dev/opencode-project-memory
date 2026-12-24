@@ -12,6 +12,7 @@
 - **本地私有（默认）**：零运行时依赖、默认零网络请求、不启动子进程；仅当你显式配置外部 embedding API 时才会发起向量化请求。
 - **节省缓存**：`MEMORY.md` 每个会话只注入一次，文本逐字节稳定。
 - **桌面端 GUI 与 TUI 面板**：只读侧面板，可浏览长期记忆与每日日志并按关键词/语义/混合模式搜索；`/memory-search` 直接打开面板，不触发模型回合。
+- **全局向量配置与手动索引管理（M9）**：在 GUI Settings 页或 TUI 面板直接填写 `baseURL`/`model`/`apiKey`（及可选参数），全局保存到宿主插件存储（`ctx.storage`），保存后立即生效无需重启；`/memory-embedding` 打开配置面板。支持测试连接（只发固定探针）、同步索引（增量）、强制全量重建（确认框 + 后台任务 + 轮询进度）、只读索引状态与清除运行时配置（回退 `opencode.jsonc`）。
 
 > 本项目**不是** npm 上的 `opencode-project-memory`。那是一个 V1 时代的旧包，无法在 OpenCode 2.x 上运行，与本项目无关。
 
@@ -110,6 +111,7 @@
 | `/memory-init`               | 幂等创建 `MEMORY.md`、当天日志，并检查 `.gitignore`。                                                                                                                                                                                                                                                                                          |
 | `/memory-consolidate [days]` | 读取最近 N 天日志（默认 7，上限 90），让当前模型用 Edit 合并去重后改写 `MEMORY.md`。                                                                                                                                                                                                                                                           |
 | `/memory-search [query]`     | 支持 `--scope=all\|memory\|daily`、`--mode=keyword\|semantic\|hybrid`；用户搜索不限制返回条数（不接受 `--limit`）。服务端只解析参数并发送 RPC `searchRequested` 事件；TUI 或 Desktop 面板自动打开、预填查询与参数并调用 `search` RPC，不调用 `synthetic`、不触发模型回合。不带关键词时打开交互式搜索框并预设选项；非法参数会在面板中显示错误。 |
+| `/memory-embedding`          | 无参数、无子命令（多余文本忽略）；仅发送 RPC `embeddingRequested` 事件，打开 GUI Settings 页或 TUI 向量配置面板，用于全局配置、测试连接、索引同步/全量重建与状态查看；不调用 `synthetic`、不触发模型回合。                                                                                                                                     |
 
 不额外提供读取/列目录工具：`MEMORY.md` 用内置 Read / Grep / Edit，日志用 Read。整理由当前模型完成，结果不保证确定，建议先 review diff。
 
@@ -120,7 +122,8 @@ OpenCode Desktop 2.6.x 可以加载插件提供的只读 **项目记忆** 面板
 - 通过左侧边栏的 **记忆** 入口、**打开项目记忆** 命令（`project-memory.open`），或在会话中执行 `/memory-search` 打开（插件订阅 `rpc.project-memory.searchRequested`，自动打开该会话的面板并预填查询、模式与范围；不带关键词执行时切到搜索页、清空输入框并预设选项等待输入）。
 - **长期记忆** 标签展示 `MEMORY.md` 全文与字符数。
 - **每日日志** 标签列出每日文件及条目数，并渲染选中的日期。
-- **搜索** 标签通过服务端检索长期记忆与每日日志，展示路径、行号范围与片段。`keyword` 默认可用；`semantic`/`hybrid` 在配置 `options.embedding` 后使用外部 embedding API，未配置或不可用时降级为关键词结果并显示提示（`degraded: true`）。
+- **搜索** 标签通过服务端检索长期记忆与每日日志，展示路径、行号范围与片段。`keyword` 默认可用；`semantic`/`hybrid` 在配置 embedding 后使用外部 embedding API，未配置或不可用时降级为关键词结果并显示提示（`degraded: true`）。搜索页顶部显示向量检索状态条（已配置 / 未配置 / 索引需重建）和「设置」按钮。
+- **设置 → 项目记忆 · 向量检索**：原生 Settings 页，可编辑全局运行时配置（`baseURL`、`model`、密码式且不回显的 `apiKey`、`apiKeyEnv` 及可选的批量/超时/重试/前缀/minScore），提供保存、清除 API key、清除运行时配置、测试连接、同步索引、强制全量重建（确认后后台执行并轮询进度）、刷新和只读配置/索引/任务状态。命令面板也有「项目记忆：向量检索设置」。仍只申请 `server-rpc`。
 - GUI 是薄视图：全部数据经服务端 RPC `project-memory`（`overview`、`readDaily`、`search`）获取。GUI 只申请 `server-rpc` 能力，不会直接读取工作区文件、访问进程或发起网络请求。
 - GUI 由 Desktop 从 OpenCode 服务端拉取，客户端无需构建或复制文件。0.2.0 的 GUI 不包含写入操作。
 - 界面文案提供英文与简体中文。
@@ -130,6 +133,8 @@ OpenCode Desktop 2.6.x 可以加载插件提供的只读 **项目记忆** 面板
 ### TUI 面板（0.2.0）
 
 本包同时导出 `./tui`。TUI 插件自动订阅同一个 `searchRequested` RPC 事件：当事件属于当前 TUI location 且属于当前会话时，打开 `session.panel` 只读侧面板（面板名 `project-memory.search`），并通过服务端 `search` RPC 获取结果。面板内置搜索输入框，并可选择 `mode`/`scope`。无参数执行 `/memory-search` 会进入编辑模式（不再显示用法错误），输入关键词后按 Enter 搜索（不限制返回条数）。键盘可用 `Tab` 切换字段、`←`/`→` 选择模式/范围、`Enter` 搜索、方向键或 `k`/`j` 移动、`PgUp`/`PgDn` 滚动、`r` 重试、`/` 回到编辑、`f` 切换全屏、`Esc`/`q` 关闭。面板只读，不直接访问文件或网络。TUI 面板需要支持 TUI 插件的 OpenCode 2.6.x 宿主，发布前应在目标宿主中实测真实 TUI 交互。
+
+TUI 还订阅 `embeddingRequested` 并打开 `project-memory.embedding` 面板（`/memory-embedding` 或命令面板「项目记忆：向量检索设置」）：可编辑同一份全局运行时配置、查看只读状态与后台任务进度，支持保存/清除 API key/清除运行时配置/测试连接/同步索引/全量重建（`confirm` 确认框）/刷新；任务运行期间约每 800ms 轮询 `embeddingStatus`，面板关闭或插件 dispose 时停止；`Tab` 切换字段/按钮、按钮上方向键选择、`Enter` 执行/提交、`Esc`/`q` 关闭、`r` 刷新；结果与脱敏错误经 toast 与面板文本展示；不直接读写文件、无网络调用。
 
 ## 配置
 
@@ -141,7 +146,11 @@ OpenCode Desktop 2.6.x 可以加载插件提供的只读 **项目记忆** 面板
 
 ### 可选向量检索（`embedding`）
 
-关键词检索始终本地可用且默认启用。语义与混合检索需显式配置，使用外部 OpenAI 兼容的 `POST {baseURL}/embeddings` 接口：
+关键词检索始终本地可用且默认启用。语义与混合检索需显式配置，使用外部 OpenAI 兼容的 `POST {baseURL}/embeddings` 接口。
+
+**推荐：全局运行时配置。** 执行 `/memory-embedding` 或在 GUI 设置页（侧边栏「记忆」→ 搜索页 →「设置」，或命令面板）填写 `baseURL`、`model`、`apiKey`（或 `apiKeyEnv`）及可选参数并保存。配置写入 OpenCode 宿主插件存储（`ctx.storage`，key `embedding.config`），全局所有项目共享、保存后立即生效无需重启，不写入项目记忆目录、向量索引或 `opencode.jsonc`。优先级为 storage 运行时配置 > `opencode.jsonc` 的 `options.embedding` > 禁用；“清除运行时配置”会移除存储项并回退 `options.embedding`。“测试连接”只发送固定探针文本 `project-memory embedding probe`（可带 `queryPrefix`）；“同步索引”执行增量同步，“强制全量重建”确认后将全部片段重新 embedding，作为后台任务执行并由客户端轮询进度，失败/快照变化冲突会保留旧索引。修改 `model`/前缀后索引显示 `matchesConfig=false` 并提示需要重建（首次 semantic/hybrid 搜索仍按 M8 自动重建）。
+
+**兜底：`opencode.jsonc` 的 `options.embedding`。** 适合无法使用 GUI/TUI 或需要声明式兜底的场景；只接受 `apiKeyEnv`，不接受明文 key：
 
 ```jsonc
 {
@@ -185,7 +194,7 @@ OpenCode Desktop 2.6.x 可以加载插件提供的只读 **项目记忆** 面板
 - `hybrid` 用 RRF（`k = 60`）融合关键词与语义排名，按 chunk ID 去重。
 - 未配置/配置非法、API key 环境变量为空、API 失败/超时、响应维度不一致或索引损坏时，自动降级为关键词检索（`mode="keyword"`、`degraded=true`），搜索不报错。
 - 索引只保存 chunk 定位元数据、`content_hash` 与向量，不保存 chunk 正文；可随时删除 `.index/` 强制重建。损坏的数据库会重命名为 `memory.db.corrupt-<timestamp>` 保留现场后重建。
-- **隐私**：启用 `embedding` 后，记忆 chunk 文本（可带前缀/日期）与查询文本会发送到你配置的 `baseURL`。API key 只从 `apiKeyEnv` 指定环境变量读取，不写日志、不返回 RPC/GUI/TUI、不写入索引；日志不打印密钥、query、记忆正文与请求头。
+- **隐私**：启用 `embedding` 后，记忆 chunk 文本（可带前缀/日期）、查询文本以及连接测试的固定探针文本会发送到你配置的 `baseURL`。API key 可来自运行时配置（`ctx.storage`，宿主管理的 durable JSON，**不保证加密**，界面与文档会提示明文落盘）或 `apiKeyEnv` 指定环境变量（不想落盘请用后者）；key 不写日志、不返回 RPC/GUI/TUI（状态只返回 `apiKeyConfigured`/`apiKeySource`）、不写入索引/记忆文件；日志不打印密钥、query、记忆正文与请求头。只读索引状态查询不会创建或修改 `.index/`。
 
 可选的调试日志：
 
@@ -207,7 +216,7 @@ OpenCode Desktop 2.6.x 可以加载插件提供的只读 **项目记忆** 面板
 ## 安全与隐私
 
 - 零运行时依赖（`@opencode/plugin` 仅作为类型检查用的 devDependency），零子进程，默认零网络请求。仅当显式配置 `options.embedding` 时，插件才向配置的 `baseURL` 发起 `POST /embeddings`；GUI/TUI 代码不发起网络调用。
-- 向量索引位于记忆根下的 `.index/memory.db`，是派生缓存；启用外部 embedding 会把记忆片段与查询发送到所配置的 API，API key 只从环境变量读取，不写日志也不存入索引。
+- 向量索引位于记忆根下的 `.index/memory.db`，是派生缓存；启用外部 embedding 会把记忆片段、查询与测试探针发送到所配置的 API，API key 保存在宿主插件存储（`ctx.storage`，明文 durable JSON）或环境变量中，不写日志也不存入索引。
 - 只读写项目记忆根下的文件，不接受任意路径参数。
 - 写入只能是追加或原子写（`tmp` + rename）；插件不删除文件，`/memory-init` 不覆盖已有文件。
 - 记忆文件可能来自不可信来源。注入内容会包裹在 `<memory-context data-only="true">` 中，但模型仍可能受到提示注入影响；请不要盲目执行记忆文件中的指令。
@@ -233,7 +242,7 @@ node scripts/check-gui-bundle.mjs
 
 ## 路线图
 
-- **0.2.0**：只读桌面端 GUI 与 TUI 面板、`/memory-search` RPC 事件桥接、本地关键词检索，以及基于 OpenAI 兼容 embedding API 与 `bun:sqlite` 向量索引的可选语义/混合检索（当前开发线；等待用户验收后统一发布）。
+- **0.2.0**：只读桌面端 GUI 与 TUI 面板、`/memory-search` RPC 事件桥接、本地关键词检索、基于 OpenAI 兼容 embedding API 与 `bun:sqlite` 向量索引的可选语义/混合检索，以及 M9 全局向量配置（`ctx.storage`）、`/memory-embedding`、测试连接、手动增量/全量重建任务与只读索引状态（当前开发线；等待用户验收后统一发布）。
 - **后续版本**：本地 ONNX/transformers.js 嵌入选项，以及 GUI 内的写入操作。
 
 默认情况下 0.2.0 不会创建 `.index/`、不会打包嵌入模型、不会发起网络请求；只有配置了 `options.embedding` 并使用 semantic/hybrid 检索时才会创建索引。

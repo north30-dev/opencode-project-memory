@@ -16,6 +16,7 @@ interface ToolDef {
 interface HarnessOptions {
   readonly resolvePaths?: boolean
   readonly options?: unknown
+  readonly storage?: unknown
 }
 
 function createToolHarness(projectDir: string, options: HarnessOptions = {}) {
@@ -25,6 +26,7 @@ function createToolHarness(projectDir: string, options: HarnessOptions = {}) {
 
   const ctx = {
     options: options.options ?? {},
+    ...(options.storage === undefined ? {} : { storage: options.storage }),
     location: resolvePaths
       ? { directory: projectDir, project: { canonical: projectDir } }
       : { directory: "", project: {} },
@@ -237,6 +239,74 @@ describe("memory_search 工具", () => {
           expect(
             await Bun.file(join(dir, ".opencode", "memory", ".index", "memory.db")).exists(),
           ).toBe(true)
+        } finally {
+          cleanup()
+        }
+      } finally {
+        server.stop(true)
+      }
+    })
+  })
+
+  test("运行时 storage 配置立即生效并优先于 options.embedding", async () => {
+    await withTempDir(async (dir) => {
+      await seed(dir)
+      const requests: Array<{ model: string; auth: string | null }> = []
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(request) {
+          const body = (await request.json()) as { model: string; input: string[] }
+          requests.push({ model: body.model, auth: request.headers.get("authorization") })
+          return Response.json({
+            data: body.input.map((text, index) => ({
+              index,
+              embedding: text.includes("deploy") || text === "上线" ? [1, 0] : [0, 1],
+            })),
+          })
+        },
+      })
+      try {
+        const values = new Map<string, unknown>([
+          [
+            "embedding.config",
+            {
+              version: 1,
+              baseURL: `http://127.0.0.1:${server.port}/v1`,
+              model: "storage-model",
+              apiKey: "storage-secret-key",
+            },
+          ],
+        ])
+        const storage = {
+          async get(key: string) {
+            return values.get(key)
+          },
+          async set(key: string, value: unknown) {
+            values.set(key, value)
+          },
+          async remove(key: string) {
+            values.delete(key)
+          },
+        }
+        const harness = createToolHarness(dir, {
+          options: {
+            embedding: { baseURL: "http://127.0.0.1:9/v1", model: "options-model" },
+          },
+          storage,
+        })
+        const cleanup = await plugin.setup(harness.ctx)
+        try {
+          const semantic = await runTool(harness.tools, "search", {
+            query: "上线",
+            mode: "semantic",
+            limit: 10,
+          })
+          expect(semantic).toContain("找到 2 条结果（mode=semantic）")
+          expect(semantic).not.toContain("已降级")
+          expect(semantic).not.toContain("storage-secret-key")
+          expect(requests.some((item) => item.model === "storage-model")).toBe(true)
+          expect(requests.some((item) => item.auth === "Bearer storage-secret-key")).toBe(true)
         } finally {
           cleanup()
         }

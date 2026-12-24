@@ -8,6 +8,9 @@ const ui: UiLibrary = require("@opencode/ui")
 const { createController: makeController } = require("./controller.ts")
 const { renderMemoryPanel: renderPanelTree } = require("./panel.ts")
 const { parseSearchEvent: parseGuiSearchEvent } = require("./state.ts")
+const { createEmbeddingController: makeEmbeddingController } = require("./embedding-controller.ts")
+const { renderEmbeddingSettings: renderSettingsTree } = require("./embedding-panel.ts")
+const { parseEmbeddingEvent: parseGuiEmbeddingEvent } = require("./embedding-state.ts")
 
 const RPC_ID = "project-memory"
 
@@ -15,6 +18,9 @@ module.exports = plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
   const I18n = ctx.GetService("I18n")
   const Layout = ctx.GetService("Layout")
+  const Sessions = ctx.GetService("Sessions")
+  const App = ctx.GetService("App")
+  const Dialog = ctx.GetService("Dialog")
   // changed 信号驱动面板重渲染；queryEditor 是搜索输入框的受控编辑器。
   const changed = ctx.CreateSignal()
   const queryEditor = ctx.CreateEditor("")
@@ -31,6 +37,91 @@ module.exports = plugin.defineWindow((ctx) => {
   }
   const controller: GuiController = makeController(deps)
 
+  // 向量检索设置表单的受控编辑器；apiKey 使用密码式输入且永不回显。
+  const embeddingEditors: GuiEmbeddingEditors = {
+    baseURL: ctx.CreateEditor(""),
+    model: ctx.CreateEditor(""),
+    apiKey: ctx.CreateEditor(""),
+    apiKeyEnv: ctx.CreateEditor(""),
+    batchSize: ctx.CreateEditor("32"),
+    timeoutMs: ctx.CreateEditor("30000"),
+    maxRetries: ctx.CreateEditor("1"),
+    queryPrefix: ctx.CreateEditor(""),
+    passagePrefix: ctx.CreateEditor(""),
+    minScore: ctx.CreateEditor("0.2"),
+  }
+  const embeddingEditorConnections = Object.values(embeddingEditors).map((editor) =>
+    editor.Changed.Connect(() => {
+      embeddingController.markFormEdited()
+      changed.Fire()
+    }),
+  )
+  void embeddingEditorConnections
+
+  function embeddingEditorsVersion(): string {
+    return Object.values(embeddingEditors)
+      .map((editor) => editor.Version())
+      .join(":")
+  }
+
+  // 最近一次与记忆面板/事件相关的会话目标；设置页需要 sessionID 才能定位项目索引。
+  let preferredEmbeddingTarget: GuiEmbeddingTarget | undefined
+
+  function resolveEmbeddingTarget(): GuiEmbeddingTarget | undefined {
+    if (preferredEmbeddingTarget && preferredEmbeddingTarget.sessionID !== "") {
+      return preferredEmbeddingTarget
+    }
+    const route = App.Route()
+    if (route.sessionId) {
+      return {
+        sessionID: route.sessionId,
+        ...(route.directory ? { directory: route.directory } : {}),
+      }
+    }
+    const routed = Sessions.Routed()
+    if (routed) return { sessionID: routed.id, directory: routed.directory }
+    const open = Sessions.Open()[0]
+    if (open) return { sessionID: open.id, directory: open.directory }
+    const first = Sessions.List()[0]
+    if (first) return { sessionID: first.id, directory: first.directory }
+    // 在设置页直接打开（尚无任何已打开会话）时仍允许读取全局配置；
+    // 服务端会按 location/canonical 兜底解析项目路径。
+    if (route.directory) {
+      return { sessionID: "__embedding_settings__", directory: route.directory }
+    }
+    return { sessionID: "__embedding_settings__" }
+  }
+
+  const embeddingDeps: GuiEmbeddingControllerDeps = {
+    i18n: I18n,
+    editors: embeddingEditors,
+    rpc: (method, input, options) => Server.RpcAsync(RPC_ID, method, input, options),
+    spawn: (run) => {
+      task.spawn(run)
+    },
+    fire: () => changed.Fire(),
+    getTarget: resolveEmbeddingTarget,
+    confirm: async (message, title, confirmLabel) => {
+      try {
+        return await Dialog.ConfirmAsync({
+          title: title ?? I18n.T("embedding.confirmFullTitle"),
+          body: message,
+          confirmLabel: confirmLabel ?? I18n.T("embedding.confirmFullConfirm"),
+        })
+      } catch {
+        return false
+      }
+    },
+  }
+  const embeddingController: GuiEmbeddingController = makeEmbeddingController(embeddingDeps)
+
+  const panelActions: GuiPanelActions = Object.assign({}, controller.actions, {
+    openEmbeddingSettings: () => {
+      embeddingController.actions.refresh()
+      Layout.OpenSettings("embedding")
+    },
+  })
+
   queryEditor.Changed.Connect(() => changed.Fire())
   queryEditor.Submitted.Connect(() => controller.actions.search())
 
@@ -43,6 +134,40 @@ module.exports = plugin.defineWindow((ctx) => {
     controller.actions.searchRequested(request, directory)
     Layout.OpenPanel("main", { sessionId: request.sessionID })
   })
+
+  // 订阅 `/memory-embedding` 桥接事件：打开设置页并刷新状态；错误事件只展示错误。
+  Server.OnEvent("rpc.project-memory.embeddingRequested").Connect((event) => {
+    const request = parseGuiEmbeddingEvent(event.data)
+    if (!request) return
+    preferredEmbeddingTarget = {
+      sessionID: request.sessionID,
+      ...(typeof event.directory === "string" && event.directory !== ""
+        ? { directory: event.directory }
+        : {}),
+    }
+    embeddingController.onTargetChanged()
+    if (request.error !== "") embeddingController.actions.reportError(request.error)
+    embeddingController.actions.refresh()
+    Layout.OpenSettings("embedding")
+  })
+
+  // 路由变化：记录当前会话目标；离开设置页时停止任务轮询；进入设置页时刷新状态。
+  App.RouteChanged.Connect((route) => {
+    if (route.kind === "session" && route.sessionId) {
+      preferredEmbeddingTarget = {
+        sessionID: route.sessionId,
+        ...(route.directory ? { directory: route.directory } : {}),
+      }
+      embeddingController.onTargetChanged()
+    }
+    if (route.kind === "settings" && route.settingsPage === "embedding") {
+      embeddingController.actions.loadIfNeeded()
+      embeddingController.actions.refresh()
+    } else {
+      embeddingController.stopPolling()
+    }
+  })
+  ctx.Disposing.Connect(() => embeddingController.dispose())
 
   // 左侧边栏入口：sidebar.section 槽位只提供 server/directory，
   // 因此通过 Layout.OpenPanel 打开当前路由会话的面板；样式仿原生导航行（图标 + 文案）。
@@ -83,6 +208,68 @@ module.exports = plugin.defineWindow((ctx) => {
     run: () => Layout.OpenPanel("main"),
   })
 
+  // 命令面板入口：打开全局向量检索设置页（服务端 `/memory-embedding` 只负责事件桥接）。
+  ctx.AddCommand({
+    id: "embedding-settings",
+    title: I18n.T("embedding.commandTitle"),
+    description: I18n.T("embedding.settingsDescription"),
+    run: () => {
+      embeddingController.actions.refresh()
+      Layout.OpenSettings("embedding")
+    },
+  })
+
+  // 原生 Settings 页：全局倍率/向量配置、测试连接、增量同步与强制全量重建。
+  ctx.AddSettingsPage({
+    id: "embedding",
+    title: I18n.T("embedding.settingsTitle"),
+    description: I18n.T("embedding.settingsDescription"),
+    icon: "brain",
+    entries: [
+      {
+        id: "embedding-base-url",
+        title: "baseURL",
+        description: I18n.T("embedding.settingsDescription"),
+      },
+      {
+        id: "embedding-model",
+        title: "model",
+        description: I18n.T("embedding.settingsDescription"),
+      },
+      {
+        id: "embedding-api-key",
+        title: "apiKey",
+        description: I18n.T("embedding.apiKeyHint"),
+      },
+      {
+        id: "embedding-index",
+        title: I18n.T("embedding.statusSection"),
+        description: I18n.T("embedding.settingsDescription"),
+      },
+    ],
+    render: (view) => {
+      // 避免在渲染过程中同步 Fire 导致宿主重绘/焦点异常：首帧后异步触发加载。
+      if (embeddingController.getState().status === "idle") {
+        task.spawn(async () => {
+          embeddingController.actions.loadIfNeeded()
+        })
+      }
+      return view.Memo(
+        "project-memory-embedding-settings",
+        `${I18n.Locale().id}:${changed.Version()}:${embeddingEditorsVersion()}`,
+        () =>
+          renderSettingsTree(
+            ui,
+            view,
+            embeddingController.getState(),
+            embeddingController.actions,
+            I18n,
+            embeddingEditors,
+          ),
+      )
+    },
+  })
+
   // 不加 AddTitlebarItem：Side-Tabs 布局下它会被宿主放到左侧边栏底部，出现一个额外的 pill 按钮。
   ctx.AddPanel({
     id: "main",
@@ -93,15 +280,37 @@ module.exports = plugin.defineWindow((ctx) => {
     mobile: { title: I18n.T("title"), order: 100, kind: "drawer", icon: "brain" },
     render: (view, props) => {
       // 渲染前同步会话与数据加载状态；Memo 的 key 汇总所有影响视图的版本号。
+      if (props.sessionId) {
+        preferredEmbeddingTarget = {
+          sessionID: props.sessionId,
+          ...(props.directory ? { directory: props.directory } : {}),
+        }
+        embeddingController.onTargetChanged()
+      }
+      if (embeddingController.getState().status === "idle") {
+        task.spawn(async () => {
+          embeddingController.actions.loadIfNeeded()
+        })
+      }
       controller.render(props.sessionId, props.directory)
       return view.Memo(
         "project-memory",
         `${props.sessionId}:${I18n.Locale().id}:${changed.Version()}:${queryEditor.Version()}`,
-        () => renderPanelTree(ui, view, props, controller.getState(), controller.actions, I18n),
+        () =>
+          renderPanelTree(
+            ui,
+            view,
+            props,
+            controller.getState(),
+            panelActions,
+            I18n,
+            embeddingController.getSummary(),
+          ),
       )
     },
     onFocus: (props) => {
       controller.focus(props.sessionId, props.directory)
+      embeddingController.actions.loadIfNeeded()
     },
   })
 })

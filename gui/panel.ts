@@ -15,6 +15,7 @@ function renderMemoryPanel(
   state: GuiState,
   actions: GuiPanelActions,
   i18n: I18nService,
+  embeddingSummary?: GuiEmbeddingSummary,
 ): UiNode {
   const width = Math.max(240, props.width)
   return ui.col({ w: "full", h: "full", minW: 0, shrink: true, pad: 16, gap: 12 }, [
@@ -36,7 +37,7 @@ function renderMemoryPanel(
         }
       }),
     }),
-    renderBody(ui, view, state, actions, i18n, width),
+    renderBody(ui, view, state, actions, i18n, width, embeddingSummary),
   ])
 }
 
@@ -101,6 +102,7 @@ function renderBody(
   actions: GuiPanelActions,
   i18n: I18nService,
   width: number,
+  embeddingSummary?: GuiEmbeddingSummary,
 ): UiNode {
   if (state.overview.status === "error" && !state.overview.data) {
     return renderError(ui, view, state.overview.error, () => actions.refresh(), i18n)
@@ -114,7 +116,7 @@ function renderBody(
 
   if (state.tab === "memory") return renderMemory(ui, state, i18n)
   if (state.tab === "daily") return renderDaily(ui, view, state, actions, i18n, width)
-  return renderSearch(ui, view, state, actions, i18n, width)
+  return renderSearch(ui, view, state, actions, i18n, width, embeddingSummary)
 }
 
 /** 长期记忆视图：渲染 MEMORY.md 全文，空内容时显示占位文案。 */
@@ -218,11 +220,41 @@ function renderSearch(
   actions: GuiPanelActions,
   i18n: I18nService,
   width: number,
+  embeddingSummary?: GuiEmbeddingSummary,
 ): UiNode {
   const search = state.search
   const running = search.status === "loading"
+  const embeddingLabel = embeddingSummary
+    ? !embeddingSummary.configured
+      ? i18n.T("embedding.bar.notConfigured")
+      : embeddingSummary.indexExists && !embeddingSummary.matchesConfig
+        ? i18n.T("embedding.bar.needsRebuild")
+        : i18n.T("embedding.bar.configured")
+    : i18n.T("embedding.bar.unknown")
 
   return ui.col({ w: "full", grow: 1, minW: 0, shrink: true, gap: 10 }, [
+    ui.row({ w: "full", minW: 0, shrink: true, gap: 8, align: "center", wrap: true }, [
+      ui.text(embeddingLabel, {
+        size: 11,
+        color:
+          embeddingSummary?.configured &&
+          embeddingSummary.indexExists &&
+          !embeddingSummary.matchesConfig
+            ? "status-warning"
+            : "text-weak",
+        wrap: true,
+        shrink: true,
+        grow: 1,
+      }),
+      ui.button({
+        key: "embedding-settings-link",
+        text: i18n.T("embedding.settingsButton"),
+        icon: "brain",
+        variant: "ghost",
+        size: "small",
+        onPress: view.Handler(() => actions.openEmbeddingSettings?.()),
+      }),
+    ]),
     ui.row({ w: "full", minW: 0, shrink: true, gap: 8, align: "center" }, [
       ui.field({
         key: "memory-search",

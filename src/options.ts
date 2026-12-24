@@ -42,14 +42,14 @@ export const DEFAULT_OPTIONS: MemoryOptions = {
 }
 
 /** 解析正数数值字段：非有限数、`<= 0` 或取整后小于 1 时回落默认值。 */
-function positiveNumber(value: unknown, fallback: number, integer: boolean): number {
+export function resolvePositiveNumber(value: unknown, fallback: number, integer: boolean): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return fallback
   const resolved = integer ? Math.floor(value) : value
   return resolved >= 1 ? resolved : fallback
 }
 
 /** 解析 minScore：非有限数回落默认值，合法数值限制在 [-1, 1]。 */
-function parseMinScore(value: unknown): number {
+export function resolveMinScore(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_MIN_SCORE
   return Math.min(1, Math.max(-1, value))
 }
@@ -78,12 +78,12 @@ export function parseEmbeddingOptions(raw: unknown): EmbeddingOptions | undefine
     baseURL,
     model,
     ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
-    batchSize: positiveNumber(record.batchSize, DEFAULT_BATCH_SIZE, true),
-    timeoutMs: positiveNumber(record.timeoutMs, DEFAULT_TIMEOUT_MS, true),
-    maxRetries: positiveNumber(record.maxRetries, DEFAULT_MAX_RETRIES, true),
+    batchSize: resolvePositiveNumber(record.batchSize, DEFAULT_BATCH_SIZE, true),
+    timeoutMs: resolvePositiveNumber(record.timeoutMs, DEFAULT_TIMEOUT_MS, true),
+    maxRetries: resolvePositiveNumber(record.maxRetries, DEFAULT_MAX_RETRIES, true),
     queryPrefix: typeof record.queryPrefix === "string" ? record.queryPrefix : "",
     passagePrefix: typeof record.passagePrefix === "string" ? record.passagePrefix : "",
-    minScore: parseMinScore(record.minScore),
+    minScore: resolveMinScore(record.minScore),
   }
 }
 

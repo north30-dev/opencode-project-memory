@@ -105,3 +105,177 @@ interface GuiController {
   render(sessionID: string, directory: string): void
   focus(sessionID: string, directory: string): void
 }
+
+// ---- M9 Embedding 配置与索引状态 ----
+
+type GuiEmbeddingSource = "storage" | "options" | "disabled"
+type GuiEmbeddingApiKeySource = "storage" | "env" | "none"
+type GuiEmbeddingJobState = "idle" | "running" | "done" | "error"
+type GuiEmbeddingJobMode = "incremental" | "full"
+
+interface GuiEmbeddingConfigStatus {
+  configured: boolean
+  source: GuiEmbeddingSource
+  baseURL?: string
+  model?: string
+  apiKeyEnv?: string
+  apiKeyConfigured: boolean
+  apiKeySource: GuiEmbeddingApiKeySource
+  batchSize: number
+  timeoutMs: number
+  maxRetries: number
+  queryPrefix: string
+  passagePrefix: string
+  minScore: number
+  storageAvailable: boolean
+}
+
+interface GuiEmbeddingIndexStatus {
+  exists: boolean
+  corrupt?: boolean
+  chunks: number
+  dim?: number
+  model?: string
+  provider?: string
+  passagePrefix?: string
+  queryPrefix?: string
+  matchesConfig: boolean
+  updatedAt?: number
+  path: string
+}
+
+interface GuiEmbeddingJob {
+  state: GuiEmbeddingJobState
+  mode?: GuiEmbeddingJobMode
+  processed: number
+  total: number
+  startedAt?: number
+  finishedAt?: number
+  error?: string
+}
+
+interface GuiEmbeddingStatus {
+  config: GuiEmbeddingConfigStatus
+  index: GuiEmbeddingIndexStatus
+  job: GuiEmbeddingJob
+}
+
+interface GuiEmbeddingTestResult {
+  ok: boolean
+  dim?: number
+  elapsedMs: number
+  error?: string
+  models: string[]
+}
+
+/** 设置表单草稿（全部为编辑器文本，保存时再解析为数字/省略）。 */
+interface GuiEmbeddingForm {
+  baseURL: string
+  model: string
+  apiKey: string
+  apiKeyEnv: string
+  batchSize: string
+  timeoutMs: string
+  maxRetries: string
+  queryPrefix: string
+  passagePrefix: string
+  minScore: string
+}
+
+type GuiEmbeddingOperation = "idle" | "loading" | "saving" | "clearing" | "testing" | "reindexing"
+
+interface GuiEmbeddingState {
+  status: GuiLoadStatus
+  data: GuiEmbeddingStatus | undefined
+  error: string
+  operation: GuiEmbeddingOperation
+  operationError: string
+  notice: string
+  test: {
+    status: "idle" | "testing" | "done"
+    result: GuiEmbeddingTestResult | undefined
+    error: string
+  }
+  hydrated: boolean
+  polling: boolean
+  /** 最近一次测试连接从服务端 /models 拉取并筛选出的嵌入模型 ID。 */
+  models: string[]
+}
+
+interface GuiEmbeddingSummary {
+  configured: boolean
+  source: GuiEmbeddingSource
+  matchesConfig: boolean
+  indexExists: boolean
+  jobState: GuiEmbeddingJobState
+}
+
+interface GuiEmbeddingEvent {
+  sessionID: string
+  error: string
+}
+
+/** 设置页与主面板共享的一组受控文本编辑器（密码输入不回显已有 key）。 */
+interface GuiEmbeddingEditors {
+  baseURL: Editor
+  model: Editor
+  apiKey: Editor
+  apiKeyEnv: Editor
+  batchSize: Editor
+  timeoutMs: Editor
+  maxRetries: Editor
+  queryPrefix: Editor
+  passagePrefix: Editor
+  minScore: Editor
+}
+
+interface GuiEmbeddingActions {
+  refresh(): void
+  save(): void
+  clearApiKey(): void
+  clearConfig(): void
+  test(): void
+  sync(): void
+  fullReindex(): void
+  /** 下拉框选择模型后写回受控编辑器。 */
+  setModel(model: string): void
+  /** 设置页/主面板渲染时调用：目标未加载时触发一次状态查询。 */
+  loadIfNeeded(): void
+  /** 服务端事件携带错误时展示（不发起 RPC）。 */
+  reportError(message: string): void
+}
+
+interface GuiEmbeddingTarget {
+  sessionID: string
+  directory?: string
+}
+
+interface GuiEmbeddingControllerDeps {
+  rpc(method: string, input: unknown, options?: ServerRequestOptions): Promise<GuiRpcResponse>
+  spawn(run: () => Promise<void>): void
+  fire(): void
+  i18n: Pick<I18nService, "T">
+  editors: GuiEmbeddingEditors
+  getTarget(): GuiEmbeddingTarget | undefined
+  confirm(message: string, title?: string, confirmLabel?: string): Promise<boolean>
+  setTimer?(run: () => void, ms: number): unknown
+  clearTimer?(handle: unknown): void
+}
+
+interface GuiEmbeddingController {
+  readonly actions: GuiEmbeddingActions
+  getState(): GuiEmbeddingState
+  getSummary(): GuiEmbeddingSummary | undefined
+  /** 目标会话变化时调用：丢弃旧项目状态并按需重新加载。 */
+  onTargetChanged(): void
+  /** 离开设置页/关闭面板时停止轮询。 */
+  stopPolling(): void
+  /** 用户手动编辑表单后调用：避免迟到的状态响应覆盖正在输入的内容。 */
+  markFormEdited(): void
+  dispose(): void
+}
+
+/** 主面板 actions 增加可选设置入口（不要求现有控制器测试替身实现）。 */
+interface GuiPanelActions {
+  openEmbeddingSettings?: () => void
+}

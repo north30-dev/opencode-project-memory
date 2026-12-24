@@ -2,11 +2,11 @@
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | v1.5 |
+| 文档版本 | v1.6 |
 | 日期 | 2026-12-24 |
-| 状态 | 0.1.0 已实现；0.2.0（Desktop GUI + TUI 面板 + 关键词检索 + M8 向量检索）已实现并通过自动化测试与本地 mock 验证，待用户验收后统一发布 |
+| 状态 | 0.1.0 已实现；0.2.0（Desktop GUI + TUI 面板 + 关键词检索 + M8 向量检索 + M9 全局向量配置与手动重建索引）已实现并通过自动化测试与本地 mock 验证，待用户验收后统一发布 |
 | 目标版本 | 0.2.0（GUI + TUI + 关键词检索 + 向量检索） |
-| 关联文档 | [需求文档](./requirements.md)、[M8 向量检索方案](./m8-vector-search-plan.md) |
+| 关联文档 | [需求文档](./requirements.md)、[M8 向量检索方案](./m8-vector-search-plan.md)、[M9 全局向量配置与手动重建索引方案](./m9-embedding-settings-plan.md) |
 
 > 本文档描述"怎么实现"。需求编号（FR/NFR/AC）引用自 `requirements.md`。
 
@@ -210,8 +210,11 @@ src/
 │       ├── chunk.ts    # MEMORY.md / daily → MemoryChunk[]；embeddingText/contentHash
 │       ├── types.ts    # SearchProvider / EmbeddingProvider / SearchHit 等共享类型
 │       ├── keyword.ts  # KeywordProvider（始终可用）
-│       ├── embedding.ts# OpenAI 兼容 EmbeddingProvider（批处理/超时/重试/响应校验）
-│       ├── vector-index.ts # bun:sqlite 索引：增量同步/事务/缓存/损坏恢复
+│       ├── embedding.ts# OpenAI 兼容 EmbeddingProvider（批处理/超时/重试/响应校验/进度）
+│       ├── embedding-config.ts # 全局运行时配置解析/保存/清除/缓存（ctx.storage）
+│       ├── index-status.ts # 只读索引状态检查（不创建/不修改索引）
+│       ├── embedding-jobs.ts # 后台重建任务（incremental/full、去重、进度、脱敏）
+│       ├── vector-index.ts # bun:sqlite 索引：增量同步/全量重建/事务/缓存/损坏恢复
 │       ├── vector.ts   # 归一化/点积/语义检索纯函数 + VectorProvider
 │       ├── hybrid.ts   # RRF(k=60) 融合 + HybridProvider
 │       ├── format.ts   # AI 工具结果格式化（路径/行号/标题/片段/降级说明）
@@ -219,16 +222,21 @@ src/
 ├── commands/
 │   ├── init.ts         # /memory-init
 │   ├── consolidate.ts  # /memory-consolidate
-│   └── search.ts       # /memory-search <query>：只发 searchRequested 事件
+│   ├── search.ts       # /memory-search <query>：只发 searchRequested 事件
+│   └── embedding.ts    # /memory-embedding（无参数）：只发 embeddingRequested 事件
 ├── tui.tsx             # TUI 插件入口（./tui）：事件订阅 + session.panel JSX
 ├── tui/
-│   └── state.ts        # TUI 事件解析/状态归一化/请求竞态控制器（纯 TS，可单测）
+│   ├── state.ts        # TUI 搜索事件解析/状态归一化/请求竞态控制器（纯 TS，可单测）
+│   └── embedding-state.ts # TUI embedding 设置面板纯状态/控制器/轮询（纯 TS）
 
 gui/                    # 仓库根，宿主直接加载，不参与服务端 bundle
 ├── plugin.toml         # id / contract / capabilities / entry
 ├── init.ts             # defineWindow：面板、命令、侧边栏槽位、RPC 调用装配
 ├── controller.ts       # 加载/重试/请求竞态状态机（依赖注入，可单测）
-├── panel.ts            # 三个视图的 ui 树（CommonJS）
+├── embedding-controller.ts # embedding 设置 RPC/表单水合/轮询状态机（CommonJS）
+├── embedding-state.ts  # embedding 纯状态/表单归一化（CommonJS，可单测）
+├── embedding-panel.ts  # 原生 Settings 页 ui 树（配置表单/状态/操作按钮）
+├── panel.ts            # 三个视图的 ui 树（CommonJS；搜索页含 embedding 状态条）
 ├── state.ts            # 纯状态与格式化（CommonJS，可单测）
 ├── types.d.ts          # GUI 内部共享的结构类型（含 GuiSearchEvent）
 ├── tsconfig.json       # extends gui-experimental/tsconfig.json
@@ -1416,3 +1424,73 @@ Java 21 + Spring Boot 4.0.8 + MyBatis-Plus 3.5.17 + PostgreSQL 16
 模块化单体；跨模块只能通过 Service 接口，禁止直接调 Mapper
 </memory-context>
 ```
+
+
+---
+
+## 17. M9 全局向量配置与手动重建索引
+
+### 17.1 运行时配置存储与优先级
+
+- 配置全局化，存于 OpenCode 宿主插件存储 `ctx.storage`，key 固定 `embedding.config`（durable JSON，插件作用域；OpenCode 2.6.7 的 `kv` 表以 `plugin:<hex plugin id>:...` 前缀保存，跨 location/重启保留，不保证加密）。
+- 生效优先级：`ctx.storage` 运行时配置 > `ctx.options.embedding`（`opencode.jsonc` 兜底，只接受 `apiKeyEnv`）> 禁用。
+- `src/memory/search/embedding-config.ts`：
+  - `parseStoredEmbeddingConfig(raw)`（纯函数）：`version===1`、`baseURL`/`model` 合法，否则整份配置非法；其余字段按默认值/范围规范化。
+  - `normalizeEmbeddingConfigInput(raw, existingApiKey, clearApiKey)`（纯函数）：必填字段校验返回字段级 `invalid_input`；`apiKey` 留空/缺失保留已有 key，`clearApiKey=true` 清除；数值回落/`minScore` 截断到 `[-1,1]`。
+  - `createEmbeddingConfigResolver({ storage, optionsEmbedding, env? })`：懒加载 `storage.get`；模块级缓存只缓存 storage 运行时配置（`loaded/config/storage`），`save`/`clear` 同步更新，同一服务进程所有插件实例立即生效；读取失败/旧宿主无 storage 记录 warn、`storageAvailable=false` 并回退 options，`save`/`clear` 返回 `unavailable`。
+  - `apiKeyConfigured`/`apiKeySource`（`storage`/`env`/`none`）只暴露状态；key 值不返回、不写日志/索引。环境变量读取只经 `embedding.ts` 的 `getEmbeddingEnvValue`/`hasEmbeddingEnvKey`。
+- `createEmbeddingProvider` 接受 `EmbeddingProviderConfig`（含可选 `apiKey`/`apiKeyEnv`）：直接 `apiKey` 优先于环境变量；`embed(texts, { onProgress })` 每批完成后上报进度。工具 `memory_search`、RPC `search`、`testEmbedding`、`reindexEmbedding` 每次调用都重新解析有效配置。
+
+### 17.2 索引只读状态（`index-status.ts`）
+
+- `inspectIndexStatus(paths, config)`：先 `stat` 索引文件，不存在直接返回 `exists:false, chunks:0, matchesConfig:false`，绝不创建 `.index/`；存在时用 `new Database(path, { readonly: true })` 只读读取 `meta` 与 `SELECT COUNT(*), MAX(updated_at) FROM chunks`，不建表/不写 PRAGMA/不重命名。
+- `matchesConfig` 要求当前配置存在、`version/provider/model/chunker/passage_prefix/query_prefix` 全部一致且 `dim` 为合法正整数。
+- 打开/查询失败或文件损坏返回 `exists:true, corrupt:true, chunks:0, matchesConfig:false` 并记录 warn，不修改文件。
+
+### 17.3 后台重建任务（`embedding-jobs.ts` + `rebuildVectorIndex`）
+
+- 进程级 `Map<dbPath, JobState>`（不持久化）；`getEmbeddingJob(dbPath)` 无任务返回 `idle`；完成后保留最近 `done`/`error` 到下一次任务或进程重启。
+- `startEmbeddingJob(paths, effective, { mode, providerFactory?, loadChunks? })`：
+  1. 校验有效配置与密钥（未配置/`apiKeyEnv` 缺失/provider 创建失败抛 `EmbeddingJobError`，RPC 返回 `not_configured`）；
+  2. 同 `dbPath` 已有 `running` 任务直接返回该任务（不重复创建 provider、不并发）；
+  3. 写入 `running` 状态并 `Promise.resolve().then(run)` 后台启动，立即返回任务快照。
+- `incremental`：`loadChunks(paths,"all")` → `syncVectorIndex(..., { onProgress })`（复用 M8 增量同步与指纹变化全量重建）。
+- `full`：`rebuildVectorIndex(paths, loader, provider, config, { onProgress })`：
+  1. 读 chunks 快照并在锁外分批 embedding 全部 chunks（进度按批更新，零向量 chunk 跳过并 warn）；
+  2. 获取 `withIndexLock(dbPath)` 与 `withDatabase` 后重新 `loadChunks`，比较快照与当前的 chunk ID + `content_hash` 集合，不一致抛「记忆内容在重建期间发生变化，请重试」且不写半成品；
+  3. 一个 SQLite 事务内清空并重写 `chunks`/`meta`（含 `dim` 与指纹，`DELETE FROM meta` 后写入预期指纹）；
+  4. 更新模块级向量缓存（签名/配置指纹）并返回向量 Map。
+- 失败处理：任务置 `error`，`sanitizeEmbeddingJobError` 替换配置中的 key（含环境变量值）为 `***` 并截断 300 字；旧索引不变。日志只记录 mode/model/数量/脱敏错误。
+- 锁：同一 dbPath 的搜索同步/增量任务/全量写事务复用 `withIndexLock` 串行；全量重建的 embedding 在锁外，写锁内只有本地读取校验与事务。
+
+### 17.4 RPC 与命令
+
+- 新增 RPC 方法：`embeddingStatus`、`saveEmbeddingConfig`、`clearEmbeddingConfig`、`testEmbedding`、`reindexEmbedding`；新增事件 `embeddingRequested`（`{ sessionID, error? }`）。schema 不使用 `pattern`/`oneOf`；错误码新增 `not_configured`。
+- `testEmbedding`：支持可选表单草稿 `config`（不写 storage，model 可空，apiKey 留空保留已保存 key）；读取 `${baseURL}/models` 并用命名启发式 `filterEmbeddingModels` 筛选嵌入模型 ID 返回 `models`；提供 model 时再发送固定探针 `${queryPrefix}project-memory embedding probe`；未提供表单配置且未配置/密钥缺失返回 `not_configured`；输出 `{ ok, dim?, elapsedMs, error?, models }`（错误脱敏）。
+- `EmbeddingStatus.config` 只含 `apiKeyConfigured`/`apiKeySource`/`apiKeyEnv` 名称；`index` 来自只读检查；`job` 来自任务表。
+- `/memory-embedding`（`src/commands/embedding.ts`）：忽略参数，只 `events.emit("embeddingRequested", { sessionID })`；失败记录 error 并尝试发 `{ sessionID, error }`；不调用 `synthetic`/`prompt`；旧宿主无 `ctx.rpc` 时 warn 跳过。
+- 插件装配 `src/index.ts`：创建 resolver（传入 `ctx.storage` 与 `options.embedding`，缺失 `ctx.storage` 时 warn），工具/RPC 动态解析配置；RPC 注册后注册 `/memory-embedding`；cleanup 不强行中止后台任务。
+
+### 17.5 GUI
+
+- `gui/embedding-state.ts`：embedding 状态/任务/测试结果归一化、表单读写（apiKey 永不回显）、保存负载构造（非数字/空省略）、`embeddingRequested` 事件解析、摘要生成。
+- `gui/embedding-controller.ts`：RPC 调用（save/clear/clearApiKey/test/sync/full）、请求序号丢弃旧响应、目标会话切换重置、800ms 轮询（定时器可注入；`dispose`/离开设置页/切换会话时清理）。
+- `gui/embedding-panel.ts`：原生 Settings 页配置表单（顺序 baseURL → apiKey + 清除 key → model 下拉框 → 测试连接按钮/结果 → apiKeyEnv 与可选参数；标签本地化而非变量名）、提示、操作按钮、只读状态/任务进度/脱敏错误；测试连接使用当前表单草稿，返回的 `models` 存入控制器状态驱动下拉框，选择模型写回受控 model 编辑器；用户编辑 baseURL/API key 后约 600ms 防抖自动测试（model 留空，只验证连通性并拉取模型列表）。清除运行时配置前用确认框；同步/全量重建前先调用 saveEmbeddingConfig 保存当前表单再启动任务。
+- `gui/init.ts`：`ctx.AddSettingsPage({ id: "embedding", ... })`、命令 `embedding-settings`、`Server.OnEvent("rpc.project-memory.embeddingRequested")` 订阅（记录目标会话、错误事件只展示错误、`Layout.OpenSettings("embedding")`）、`App.RouteChanged` 离开设置页停止轮询/进入刷新、`ctx.Disposing` 清理；主面板搜索页顶部显示 embedding 状态条与「设置」按钮；设置页无 sessionID，目标优先取事件/当前主面板会话，其次 `App.Route()`/`Sessions.Routed()`/`Sessions.List()[0]`。
+- 仍只申请 `server-rpc`，所有数据经 `Server.RpcAsync("project-memory", ...)` 且带 `{ directory }`；i18n 新增 embedding 文案（中/英）。
+
+### 17.6 TUI
+
+- `src/tui/embedding-state.ts`：事件解析/状态归一化/表单/保存负载/控制器；测试连接发送当前表单草稿并处理返回的 `models`（名称为空时自动填入首个候选）；焦点顺序为 10 个字段 + 7 个按钮（save/clearApiKey/clearConfig/test/sync/fullReindex/refresh）；`activate()` 在按钮上执行动作、在字段上提交保存；异步操作/轮询用请求序号丢弃旧响应；轮询间隔 800ms，`stopPolling`/`dispose`/面板 `onCleanup` 停止。
+- `src/tui.tsx`：`session.panel` 新增 `project-memory.embedding` 分支；订阅 `embeddingRequested`（当前 location + 当前会话过滤）；面板显示配置表单（apiKey 不回显/留空保存保持）、只读状态与任务进度；键盘 layer（global/priority 100/enabled 面板聚焦）：Tab 切换、按钮上左右/上下选择、Enter 执行、Esc/q 关闭、r 刷新；全量重建经 `context.ui.dialog.confirm` 确认；结果/脱敏错误经 `context.ui.toast.show` 与面板文本展示；注册 palette 命令「项目记忆：向量检索设置」；不注册本地 slash 命令、不读写文件、无网络调用。
+
+### 17.7 测试与风险
+
+- 单测：`test/embedding-config.test.ts`、`index-status.test.ts`、`vector-rebuild.test.ts`、`embedding-jobs.test.ts`、`command-embedding.test.ts`、`embedding-rpc.test.ts`、`embedding-provider-m9.test.ts`、`gui-embedding-state.test.ts`、`gui-embedding-controller.test.ts`、`tui-embedding-state.test.ts`、`tool.test.ts`（运行时 storage 配置覆盖 options）；全部使用 fake provider / fake storage / 本地 `Bun.serve` mock。
+- 风险与应对：
+  - `ctx.storage` 为宿主明文 durable JSON（不保证加密）：UI/文档提示，保留 `apiKeyEnv`。
+  - 任务状态不持久化，重启后回到 idle：索引已提交部分仍有效，下次搜索按 M8 增量补齐。
+  - 重建期间记忆变化：写锁内快照校验失败并提示重试，不破坏旧索引。
+  - 保存配置时任务仍在运行：任务使用启动时快照配置；完成后 `matchesConfig` 可能为 false，界面提示重建。
+  - 客户端轮询竞态：序号 + 定时器清理（面板关闭/切会话/离开设置页/dispose）。
+  - 多插件实例共享全局配置：模块级缓存 + storage 同步更新；测试通过 `resetEmbeddingConfigCache()` 隔离。

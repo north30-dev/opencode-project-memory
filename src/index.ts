@@ -12,6 +12,7 @@
  */
 import type { Plugin } from "@opencode/plugin"
 import { registerConsolidateCommand } from "./commands/consolidate.ts"
+import { registerEmbeddingCommand } from "./commands/embedding.ts"
 import { registerInitCommand } from "./commands/init.ts"
 import { registerSearchCommand } from "./commands/search.ts"
 import { buildInjection } from "./instructions.ts"
@@ -20,6 +21,8 @@ import { errorMessage, log } from "./log.ts"
 import { assertDateAllowed, todayLocal } from "./memory/date.ts"
 import { MemoryPathError, resolveMemoryPaths } from "./memory/paths.ts"
 import type { MemoryPaths } from "./memory/paths.ts"
+import { createEmbeddingConfigResolver } from "./memory/search/embedding-config.ts"
+import type { EmbeddingStorage } from "./memory/search/embedding-config.ts"
 import { formatSearchResults } from "./memory/search/format.ts"
 import { searchMemory } from "./memory/search/index.ts"
 import type { SearchDependencies } from "./memory/search/index.ts"
@@ -72,9 +75,18 @@ const plugin = {
     ) {
       log.warn("embedding 配置无效（需要合法的 baseURL 与 model），已禁用向量检索")
     }
-    const searchDeps: SearchDependencies = {
-      ...(options.embedding === undefined ? {} : { embedding: options.embedding }),
+    // 全局运行时配置解析器：storage 配置优先，opencode.jsonc 的 options.embedding 兜底。
+    // 懒加载 storage（首次搜索/状态查询时读取），不在 setup 做重活。
+    const storage = (ctx as unknown as { storage?: EmbeddingStorage }).storage
+    if (typeof storage?.get !== "function") {
+      log.warn(
+        "当前 OpenCode 版本不支持 ctx.storage，embedding 运行时配置不可用，仅使用 options.embedding",
+      )
     }
+    const embeddingConfig = createEmbeddingConfigResolver({
+      storage,
+      optionsEmbedding: options.embedding,
+    })
     // 会话级缓存：路径解析结果、已注入会话集合、进行中的注入任务（防并发重复注入）。
     const pathCache = new Map<string, MemoryPaths>()
     const injected = new Set<string>()
@@ -254,7 +266,7 @@ const plugin = {
                 scope: scope as SearchScope,
                 limit,
               },
-              searchDeps,
+              await dynamicSearchDeps(embeddingConfig),
             )
             log.debug(`memory_search hits=${output.hits.length} degraded=${output.degraded}`)
             return { content: formatSearchResults(output) }
@@ -272,17 +284,18 @@ const plugin = {
       rpcRegistration = await registerMemoryRpc(
         ctx,
         (sessionID) => getPaths(ctx, sessionID, pathCache),
-        searchDeps,
+        { resolver: embeddingConfig },
       )
     } else {
       log.warn("当前 OpenCode 版本不支持 ctx.rpc，GUI/TUI 与 RPC 检索不可用")
     }
 
-    // 注册 /memory-init、/memory-consolidate、/memory-search 三个命令。
-    // /memory-search 复用上面注册的 RPC 事件发送器，因此 RPC 必须先于命令注册。
+    // 注册 /memory-init、/memory-consolidate、/memory-search、/memory-embedding 命令。
+    // 事件桥接命令复用上面注册的 RPC 事件发送器，因此 RPC 必须先于命令注册。
     await registerInitCommand(ctx, options)
     await registerConsolidateCommand(ctx)
     await registerSearchCommand(ctx, rpcRegistration?.events)
+    await registerEmbeddingCommand(ctx, rpcRegistration?.events)
 
     // 后台订阅会话生命周期事件；插件卸载时通过 abort 停止消费。
     const controller = new AbortController()
@@ -306,6 +319,14 @@ const plugin = {
 } satisfies Plugin.Plugin
 
 export default plugin
+
+/** 按当前全局运行时配置组装检索依赖；每次调用都读取最新解析结果。 */
+async function dynamicSearchDeps(
+  config: Awaited<ReturnType<typeof createEmbeddingConfigResolver>>,
+): Promise<SearchDependencies> {
+  const effective = await config.getEffective()
+  return effective.config === undefined ? {} : { embedding: effective.config }
+}
 
 /** 构建并写入会话级记忆 instruction；无可注入内容时返回 false。 */
 async function injectSessionMemory(

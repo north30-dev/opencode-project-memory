@@ -6,6 +6,20 @@
 
 ### Added
 
+- 全局向量配置与手动索引管理（M9）：
+  - 新增 `src/memory/search/embedding-config.ts`：全局运行时 embedding 配置存于宿主 `ctx.storage`（key `embedding.config`，优先级 storage > `options.embedding` > 禁用，模块级缓存保存/清除后立即生效）；`apiKey` 留空保留已有 key、`clearApiKey` 清除、`apiKeyConfigured`/`apiKeySource` 不泄露 key；非法配置/读取失败回退 options 并记不含密钥的 warn。
+  - 新增 `src/memory/search/index-status.ts`：只读索引状态检查（不创建 `.index/`、不修改/重命名文件，损坏返回 `corrupt:true`，按指纹 + 合法 dim 判断 `matchesConfig`）。
+  - 新增 `src/memory/search/embedding-jobs.ts` 与 `rebuildVectorIndex`：异步后台 `incremental`/`full` 重建任务、同项目去重、进度回调、按项目 `dbPath` 互斥；全量重建锁外 embedding、写锁内校验快照 ID/hash 集合一致后事务替换，失败/冲突保留旧索引；错误脱敏不含 key。
+  - `EmbeddingProvider.embed` 支持可选进度回调；`createEmbeddingProvider` 支持运行时直接 `apiKey`（优先于 `apiKeyEnv`）。
+  - RPC `project-memory` 新增 `embeddingStatus`、`saveEmbeddingConfig`、`clearEmbeddingConfig`、`testEmbedding`（仅固定探针）、`reindexEmbedding` 与 `embeddingRequested` 事件；新增 `not_configured` 错误码；严格不返回 apiKey。
+  - 新增唯一无参数命令 `/memory-embedding`（只发 `embeddingRequested` 事件，不调用 `synthetic`/`prompt`）；工具 `memory_search` 与 RPC `search` 每次调用动态解析最新配置。
+  - GUI：原生 Settings 页（`id: "embedding"`）、命令 `embedding-settings`、搜索页向量状态条与「设置」按钮、`embeddingRequested` 事件订阅、配置表单/清除 API key/清除运行时配置/测试连接/同步索引/强制全量重建（确认框）/刷新、只读状态与 800ms 任务轮询（离开设置页/切会话/dispose 清理）；仍只申请 `server-rpc`。
+  - TUI：`project-memory.embedding` 面板与 `embeddingRequested` 订阅、键盘配置表单/操作按钮/确认框/toast/轮询与 disposal 清理、palette 命令「项目记忆：向量检索设置」；不读写文件、无网络调用。
+  - 测试：`embedding-config`、`index-status`、`vector-rebuild`、`embedding-jobs`、`command-embedding`、`embedding-rpc`、`embedding-provider-m9`、`gui-embedding-state`、`gui-embedding-controller`、`tui-embedding-state` 与 `tool` 动态配置覆盖；中英文 locale 与 README 同步。
+  - 后续改进：设置页布局调整为 baseURL → apiKey → model 下拉框 → 测试连接按钮，填写接口地址与 API 密钥后自动防抖测试连通性并拉取嵌入模型列表（在按钮下方标注连接结果），选择模型后可再点测试连接验证探针；清除运行时配置前增加确认弹窗；同步索引/强制全量重建前自动保存当前表单配置，避免未点保存时提示尚未配置 embedding。
+- 后续改进：修复设置页初始状态迟到响应覆盖用户输入（可能清空刚填写的 API key）的问题；用户已编辑表单后不再用迟到的状态覆盖输入；API key 输入自动去除首尾空白与误粘贴的 `Bearer ` 前缀；401 错误补充不含密钥的鉴权排查提示。
+- 后续改进：GUI 设置页字段使用本地化标签（不再显示内部变量名），布局调整为 baseURL → apiKey → 测试连接按钮 → model 下拉框；`testEmbedding` 支持未保存的表单草稿配置（修复填写后测试连接仍提示“尚未配置 embedding”），并请求 `${baseURL}/models`、用 `filterEmbeddingModels` 筛选嵌入模型 ID 返回给 GUI 下拉框（TUI 同步发送表单草稿并在 model 为空时自动选择首个候选）；修复设置页渲染期同步触发信号导致输入框异常。
+
 - 服务端 RPC 接口（导出 `./rpc`，RPC id `project-memory`）：`overview`（长期记忆与 daily 列表）、`readDaily`（按 `YYYY-MM-DD` 读取日志）、`search`（关键词检索并返回路径、行号与片段）；所有调用携带 `{ directory }` 作用域。
 - 检索层 `src/memory/search/`：`SearchProvider` / `EmbeddingProvider` 接口，分块规则（`MEMORY.md` 按 `##`、daily 按 `- HH:MM — ` 条目）与 `KeywordProvider`。
 - 向量检索（M8，显式 opt-in）：`options.embedding` 配置外部 OpenAI 兼容 embedding API（批处理、超时、重试、响应校验、错误脱敏）；`bun:sqlite` 索引 `<记忆根>/.index/memory.db`（meta 指纹 + Float32 BLOB，增量同步、事务、进程内缓存、互斥队列、损坏备份重建）；`semantic` 余弦全量扫描与 `hybrid` RRF(k=60) 融合；未配置/密钥缺失/网络/超时/维度/索引失败自动降级关键词并返回 `degraded: true`；`memory_search` 工具与 RPC `search` 的输入/输出 schema 保持不变。
@@ -28,6 +42,7 @@
 - 降级提示文案更新为「语义/混合检索不可用，已降级为关键词检索」（GUI 中英文 locale、TUI、工具结果格式化）。
 - `memory_search` 工具描述与 `src/rpc.ts` 注释同步说明 `semantic`/`hybrid` 需配置 embedding；RPC schema 不变。
 - README（中英文）补充 `options.embedding` 配置、索引位置/删除重建、隐私说明与路线图；需求/设计文档升至 v1.5 并修订 NFR-1/2、FR-10.6/10.11/10.12、D-8 与 AC-24~32。
+- M9 需求/设计文档升至 v1.6（新增 FR-5.7/6.5~6.7/9.11~9.12/10.13~10.19/11.7、AC-33~41、D-16/17，修订 FR-1.5/NFR-2/NFR-14/C10）；README 中英文改为推荐 GUI/TUI 全局配置、`opencode.jsonc` 兜底的说明，并补充 API key 明文存储提示、测试连接与手动重建说明。
 
 ### Fixed
 
