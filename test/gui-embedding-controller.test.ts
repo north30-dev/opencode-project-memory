@@ -351,6 +351,45 @@ describe("gui embedding controller", () => {
     expect(harness.editors.model!.Text()).toBe("bge-m3-Q8_0")
   })
 
+  test("清除 API key 需确认；取消不调用 RPC，确认后发送 clearApiKey", async () => {
+    const confirmations: Array<{ message: string; title?: string; label?: string }> = []
+    let allow = false
+    const harness = createHarness(
+      async (method) => {
+        if (method === "embeddingStatus") return ok(status())
+        if (method === "saveEmbeddingConfig") {
+          return ok(status({ config: { apiKeyConfigured: false, apiKeySource: "none" } }))
+        }
+        throw new Error("unexpected")
+      },
+      {
+        confirm: async (message: string, title?: string, label?: string) => {
+          confirmations.push({ message, title, label })
+          return allow
+        },
+      },
+    )
+    harness.controller.actions.loadIfNeeded()
+    await harness.flush()
+
+    harness.controller.actions.clearApiKey()
+    await harness.flush()
+    expect(confirmations).toHaveLength(1)
+    expect(confirmations[0]).toMatchObject({
+      message: "embedding.clearApiKeyConfirmMessage",
+      title: "embedding.clearApiKeyConfirmTitle",
+      label: "embedding.clearApiKeyConfirmConfirm",
+    })
+    expect(harness.calls.some((call) => call.method === "saveEmbeddingConfig")).toBe(false)
+
+    allow = true
+    harness.controller.actions.clearApiKey()
+    await harness.flush()
+    const saveCall = harness.calls.find((call) => call.method === "saveEmbeddingConfig")
+    expect(saveCall?.input.clearApiKey).toBe(true)
+    expect(harness.controller.getState().notice).toBe("embedding.noticeApiKeyCleared")
+  })
+
   test("清除运行时配置需确认；取消不调用 RPC，确认后带标题/按钮文案", async () => {
     const confirmations: Array<{ message: string; title?: string; label?: string }> = []
     let allow = false

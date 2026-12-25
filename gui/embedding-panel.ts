@@ -88,7 +88,7 @@ function renderEmbeddingSettings(
         ui.button({
           key: "embedding-clear-key",
           text: i18n.T("embedding.clearApiKey"),
-          variant: "outline",
+          variant: "danger",
           size: "small",
           disabled: busies,
           onPress: view.Handler(() => actions.clearApiKey()),
@@ -276,7 +276,7 @@ function renderEmbeddingSettings(
       ui.button({
         key: "embedding-clear-config",
         text: i18n.T("embedding.clearConfig"),
-        variant: "outline",
+        variant: "danger",
         size: "small",
         disabled: busies,
         onPress: view.Handler(() => actions.clearConfig()),

@@ -220,6 +220,32 @@ function createEmbeddingController(deps: GuiEmbeddingControllerDeps): GuiEmbeddi
     })
   }
 
+  async function clearApiKey(): Promise<void> {
+    if (state.operation !== "idle") return
+    const target = syncTarget()
+    if (!target) {
+      reportNoTarget()
+      return
+    }
+    let confirmed = false
+    try {
+      confirmed = await deps.confirm(
+        deps.i18n.T("embedding.clearApiKeyConfirmMessage"),
+        deps.i18n.T("embedding.clearApiKeyConfirmTitle"),
+        deps.i18n.T("embedding.clearApiKeyConfirmConfirm"),
+      )
+    } catch {
+      confirmed = false
+    }
+    if (!confirmed || disposed || state.operation !== "idle") return
+    const current = syncTarget()
+    if (!current) {
+      reportNoTarget()
+      return
+    }
+    saveWithConfig(true)
+  }
+
   async function clearRuntimeConfig(): Promise<void> {
     if (state.operation !== "idle") return
     const target = syncTarget()
@@ -335,7 +361,7 @@ function createEmbeddingController(deps: GuiEmbeddingControllerDeps): GuiEmbeddi
       saveWithConfig(false)
     },
     clearApiKey() {
-      saveWithConfig(true)
+      void clearApiKey()
     },
     clearConfig() {
       void clearRuntimeConfig()

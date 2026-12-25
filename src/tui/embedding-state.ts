@@ -128,7 +128,7 @@ export interface TuiEmbeddingControllerDeps {
   clear(input: unknown): Promise<unknown>
   test(input: unknown): Promise<unknown>
   reindex(input: unknown): Promise<unknown>
-  confirm(title: string, message: string): Promise<boolean | undefined>
+  confirm(title: string, message: string, confirmLabel?: string): Promise<boolean | undefined>
   onChange(state: TuiEmbeddingState): void
   toast?(variant: "info" | "success" | "warning" | "error", message: string): void
   setTimer?(run: () => void, ms: number): unknown
@@ -379,6 +379,7 @@ export function createTuiEmbeddingController(
   let pollSeq = 0
   let pollHandle: unknown
   let pollScheduled = false
+  let confirmPending = false
   let disposed = false
 
   const setTimer = deps.setTimer ?? ((run: () => void, ms: number) => setTimeout(run, ms))
@@ -563,7 +564,41 @@ export function createTuiEmbeddingController(
       )
   }
 
-  function clearRuntimeConfig(): void {
+  /** 统一处理二次确认：同一时间只允许一个确认框，确认期间会话/面板变化或取消都不执行。 */
+  function requestConfirm(
+    title: string,
+    message: string,
+    confirmLabel: string,
+    onConfirmed: () => void,
+  ): void {
+    if (disposed || confirmPending || state.operation !== "idle" || state.sessionID === "") return
+    const sessionID = state.sessionID
+    confirmPending = true
+    void deps.confirm(title, message, confirmLabel).then(
+      (confirmed) => {
+        confirmPending = false
+        if (disposed || !confirmed || state.operation !== "idle" || state.sessionID !== sessionID) {
+          return
+        }
+        onConfirmed()
+      },
+      () => {
+        // 取消失败/弹窗关闭：不做任何事。
+        confirmPending = false
+      },
+    )
+  }
+
+  function clearApiKeyWithConfirm(): void {
+    requestConfirm(
+      "清除 API key",
+      "将移除插件存储中保存的 API key；如配置了 apiKeyEnv 则回退使用环境变量。确认清除？",
+      "确认清除",
+      () => saveWithConfig(true),
+    )
+  }
+
+  function performClearRuntimeConfig(): void {
     if (!beginOperation("clearing")) return
     const sessionID = state.sessionID
     const seq = ++statusSeq
@@ -592,6 +627,15 @@ export function createTuiEmbeddingController(
         emit({ ...state, operation: "idle", operationError: message })
         toast("error", message)
       },
+    )
+  }
+
+  function clearRuntimeConfigWithConfirm(): void {
+    requestConfirm(
+      "清除运行时配置",
+      "将移除插件存储中的全局 embedding 配置，并回退到 opencode.jsonc 的 options.embedding。确认？",
+      "确认清除",
+      performClearRuntimeConfig,
     )
   }
 
@@ -699,34 +743,21 @@ export function createTuiEmbeddingController(
     if (disposed || state.operation !== "idle" || state.sessionID === "") return
     const sessionID = state.sessionID
     const chunks = state.data?.index.chunks ?? 0
-    void deps
-      .confirm(
-        "强制全量重建索引",
-        `将为当前项目的 ${chunks} 个片段全部重新调用 embedding API（包括未变化的片段），可能耗时并产生费用；失败会保留旧索引。确认继续？`,
-      )
-      .then(
-        (confirmed) => {
-          if (
-            disposed ||
-            !confirmed ||
-            state.operation !== "idle" ||
-            state.sessionID !== sessionID
-          ) {
-            return
-          }
-          if (!beginOperation("reindexing")) return
-          runReindex(sessionID, "full")
-        },
-        () => {
-          // 取消失败/弹窗关闭：不做任何事。
-        },
-      )
+    requestConfirm(
+      "强制全量重建索引",
+      `将为当前项目的 ${chunks} 个片段全部重新调用 embedding API（包括未变化的片段），可能耗时并产生费用；失败会保留旧索引。确认继续？`,
+      "确认重建",
+      () => {
+        if (!beginOperation("reindexing")) return
+        runReindex(sessionID, "full")
+      },
+    )
   }
 
   function activateButton(button: TuiEmbeddingButton): void {
     if (button === "save") saveWithConfig(false)
-    else if (button === "clearApiKey") saveWithConfig(true)
-    else if (button === "clearConfig") clearRuntimeConfig()
+    else if (button === "clearApiKey") clearApiKeyWithConfirm()
+    else if (button === "clearConfig") clearRuntimeConfigWithConfirm()
     else if (button === "test") testConnection()
     else if (button === "sync") syncIndex()
     else if (button === "fullReindex") fullReindex()
@@ -806,10 +837,10 @@ export function createTuiEmbeddingController(
       saveWithConfig(false)
     },
     clearApiKey() {
-      saveWithConfig(true)
+      clearApiKeyWithConfirm()
     },
     clearConfig() {
-      clearRuntimeConfig()
+      clearRuntimeConfigWithConfirm()
     },
     testConnection,
     syncIndex,

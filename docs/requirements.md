@@ -214,7 +214,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-9.9 | GUI 页面使用宿主提供的 `ui.*` 声明式节点与 `ctx.CreateSignal()`，不引入 React/Solid 等前端框架，不增加打包步骤 | P0 |
 | FR-9.10 | GUI 订阅 `rpc.project-memory.searchRequested` 事件：空查询事件切到搜索页并预设模式/范围、清空输入框等待用户输入，不报错也不发起搜索；非空查询预设搜索框与参数并触发搜索（不传 limit，返回全部命中）；错误事件展示错误；通过 `Layout.OpenPanel("main", { sessionId })` 打开事件所属会话的面板，不把其他会话的事件套到当前面板；连接随窗口半区停止自动结束 | P0 |
 | FR-9.11 | GUI 提供原生 Settings 页（`ctx.AddSettingsPage({ id: "embedding", ... })`，`Layout.OpenSettings("embedding")` 打开）、命令面板命令 `embedding-settings` 与「项目记忆」搜索页顶部状态条（已配置/未配置/索引需重建 + 设置按钮）；订阅 `rpc.project-memory.embeddingRequested` 事件打开设置页并刷新状态，错误事件只展示错误；连接随窗口半区停止自动结束；仍只申请 `server-rpc`，所有数据经 `Server.RpcAsync("project-memory", ...)` 且带 `{ directory }` | P0 |
-| FR-9.12 | GUI 全局设置页表单仅配置全局 embedding：可编辑 `baseURL`/`apiKey`（密码式、不回显）/`apiKeyEnv`/`batchSize`/`timeoutMs`/`maxRetries`/`queryPrefix`/`passagePrefix`/`minScore` 与 `model` 下拉框（顺序为 baseURL → apiKey → model 下拉框 → 测试连接按钮 → 可选参数）；字段标签使用本地化友好文案而非代码变量名；用户填完 baseURL 与 apiKey/已保存密钥后自动防抖测试连通性（不要求先选模型）并在按钮下方标注成功/失败、自动拉取筛选嵌入模型列表供下拉选择，选完模型后可再点测试连接发送探针；提供保存、清除 API key、清除运行时配置（必须弹窗确认）、测试连接、刷新；只读展示全局配置来源/API key 状态/storage 可用性，不展示或操作任何当前项目的索引状态/任务/重建按钮；状态归一化与竞态逻辑在纯 TS 模块中可单测 | P0 |
+| FR-9.12 | GUI 全局设置页表单仅配置全局 embedding：可编辑 `baseURL`/`apiKey`（密码式、不回显）/`apiKeyEnv`/`batchSize`/`timeoutMs`/`maxRetries`/`queryPrefix`/`passagePrefix`/`minScore` 与 `model` 下拉框（顺序为 baseURL → apiKey → model 下拉框 → 测试连接按钮 → 可选参数）；字段标签使用本地化友好文案而非代码变量名；用户填完 baseURL 与 apiKey/已保存密钥后自动防抖测试连通性（不要求先选模型）并在按钮下方标注成功/失败、自动拉取筛选嵌入模型列表供下拉选择，选完模型后可再点测试连接发送探针；提供保存、清除 API key（danger 样式且必须弹窗确认）、清除运行时配置（danger 样式且必须弹窗确认）、测试连接、刷新；只读展示全局配置来源/API key 状态/storage 可用性，不展示或操作任何当前项目的索引状态/任务/重建按钮；状态归一化与竞态逻辑在纯 TS 模块中可单测 | P0 |
 | FR-9.13 | 项目记忆主面板新增「向量索引」标签页（tab id `index`），只绑定当前会话所属项目：展示该项目的只读索引状态（存在/损坏/chunks/dim/model/是否匹配当前配置/更新时间/路径）、任务状态/进度/脱敏错误；提供同步索引、强制全量重建（确认框）、刷新；任务运行期间约 800ms 轮询 `embeddingStatus`，切换会话/离开面板/dispose 时停止旧请求与定时器；未配置全局 embedding 时提示并引导到设置页，不提供配置表单或任务触发前自动保存全局表单 | P0 |
 
 ### FR-10 RPC 与检索（0.2.0，预留向量检索）
@@ -252,7 +252,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-11.4 | 面板只读展示内置搜索输入框、可选的 `mode`/`scope`、loading/空结果/错误/`degraded` 降级提示与命中列表（路径:行号、heading/date、片段，片段按查询词高亮）；空参数 `/memory-search` 进入交互式搜索框模式并预设选项，不显示用法错误；数据经 `context.client.rpc(MemoryRpc).search(...)` 获取，不直接读写文件 | P0 |
 | FR-11.5 | 面板请求必须做序号竞态处理（旧响应不得覆盖新查询），并支持键盘编辑/切换字段（Tab、←/→ 选择选项、Enter 搜索）、上下移动/滚动/全屏/关闭；在模式/范围字段切换选项触发重搜后保持该字段焦点；搜索框/选项/结果区布局在结果较多或小终端下保持可见且不串焦，使用 `context.theme` 语义 token 适配主题 | P0 |
 | FR-11.6 | 0.2.0 TUI 面板只读，不提供写入、不注册本地 `/memory-search` 斜杠命令（搜索由服务端命令事件触发） | P1 |
-| FR-11.7 | TUI 新增 `session.panel` 面板 `project-memory.embedding`：订阅 `embeddingRequested` 事件（只处理当前 location 且当前会话匹配的事件）并打开面板，错误事件只展示错误；显示配置表单（apiKey 不回显、留空保存保持、可清除 key）、只读状态与任务进度；键盘 Tab 切换字段/按钮、按钮上 ←/→/↑/↓ 选择、Enter 触发/提交、Esc/q 关闭、r 刷新；支持保存/清除 API key/清除运行时配置/测试连接/同步索引/全量重建（`context.ui.dialog.confirm` 确认）/刷新；结果与脱敏错误经 toast/面板文本展示；任务运行期间约 800ms 轮询 `embeddingStatus`，面板关闭/切换会话/dispose 时停止；纯状态控制器可单测；不直接读写文件/无网络调用 | P0 |
+| FR-11.7 | TUI 新增 `session.panel` 面板 `project-memory.embedding`：订阅 `embeddingRequested` 事件（只处理当前 location 且当前会话匹配的事件）并打开面板，错误事件只展示错误；显示配置表单（apiKey 不回显、留空保存保持、可清除 key）、只读状态与任务进度；键盘 Tab 切换字段/按钮、按钮上 ←/→/↑/↓ 选择、Enter 触发/提交、Esc/q 关闭、r 刷新；支持保存/清除 API key/清除运行时配置/测试连接/同步索引/全量重建/刷新，其中清除 API key、清除运行时配置、全量重建均经 `context.ui.dialog.confirm` 确认，确认框打开期间面板按键层禁用以免抢占 Enter/Esc；结果与脱敏错误经 toast/面板文本展示；任务运行期间约 800ms 轮询 `embeddingStatus`，面板关闭/切换会话/dispose 时停止；纯状态控制器可单测；不直接读写文件/无网络调用 | P0 |
 
 
 ---

@@ -52,7 +52,7 @@ function createHarness(handlers: {
   clear?: (input: any) => Promise<unknown>
   test?: (input: any) => Promise<unknown>
   reindex?: (input: any) => Promise<unknown>
-  confirm?: () => Promise<boolean | undefined>
+  confirm?: (title: string, message: string, confirmLabel?: string) => Promise<boolean | undefined>
 }) {
   const calls: Array<{ method: string; input: any }> = []
   const pending: Promise<void>[] = []
@@ -349,11 +349,55 @@ describe("TUI embedding state", () => {
     ])
   })
 
+  test("清除 API key 与清除运行时配置需二次确认；取消不调用 RPC，确认后执行", async () => {
+    const confirmations: Array<{ title: string; message: string; label?: string }> = []
+    let allow = false
+    const harness = createHarness({
+      confirm: async (title, message, label) => {
+        confirmations.push({ title, message, label })
+        return allow
+      },
+    })
+    harness.controller.handleEvent({ sessionID: "s1", error: "" })
+    await harness.flush()
+
+    harness.controller.clearApiKey()
+    await harness.flush()
+    expect(confirmations[0]).toMatchObject({
+      title: "清除 API key",
+      label: "确认清除",
+    })
+    expect(harness.calls.some((call) => call.method === "saveEmbeddingConfig")).toBe(false)
+
+    harness.controller.clearConfig()
+    await harness.flush()
+    expect(confirmations[1]).toMatchObject({
+      title: "清除运行时配置",
+      label: "确认清除",
+    })
+    expect(harness.calls.some((call) => call.method === "clearEmbeddingConfig")).toBe(false)
+
+    allow = true
+    harness.controller.clearApiKey()
+    await harness.flush()
+    expect(
+      harness.calls.some(
+        (call) => call.method === "saveEmbeddingConfig" && call.input.clearApiKey === true,
+      ),
+    ).toBe(true)
+
+    harness.controller.clearConfig()
+    await harness.flush()
+    expect(harness.calls.some((call) => call.method === "clearEmbeddingConfig")).toBe(true)
+  })
+
   test("同步与全量重建（确认框）、轮询状态并在结束后停止", async () => {
     let confirmed = false
+    let confirmArgs: { title: string; message: string; label?: string } | undefined
     const harness = createHarness({
-      confirm: async () => {
+      confirm: async (title, message, label) => {
         confirmed = true
+        confirmArgs = { title, message, label }
         return false
       },
       reindex: async (input) => ({
@@ -379,6 +423,7 @@ describe("TUI embedding state", () => {
     harness.controller.fullReindex()
     await harness.flush()
     expect(confirmed).toBe(true)
+    expect(confirmArgs).toMatchObject({ title: "强制全量重建索引", label: "确认重建" })
     expect(harness.calls.some((call) => call.method === "reindexEmbedding")).toBe(false)
 
     harness.controller.syncIndex()

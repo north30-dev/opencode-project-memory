@@ -72,6 +72,8 @@ export default Plugin.define({
     const [embeddingState, setEmbeddingState] = createSignal<TuiEmbeddingState>(
       initialTuiEmbeddingState(),
     )
+    // 确认弹窗打开期间禁用面板按键层，否则全局 priority=100 的 Enter/Esc 会抢占弹窗按键。
+    const [confirmOpen, setConfirmOpen] = createSignal(false)
     const embeddingController: TuiEmbeddingController = createTuiEmbeddingController({
       status: (sessionID) => rpc.embeddingStatus({ sessionID }, rpcOptions()),
       save: (input) =>
@@ -88,12 +90,18 @@ export default Plugin.define({
         rpc.testEmbedding(input as Parameters<typeof rpc.testEmbedding>[0], rpcOptions()),
       reindex: (input) =>
         rpc.reindexEmbedding(input as Parameters<typeof rpc.reindexEmbedding>[0], rpcOptions()),
-      confirm: (title, message) =>
-        context.ui.dialog.confirm({
-          title,
-          message,
-          label: { confirm: "确认重建", cancel: "取消" },
-        }),
+      confirm: async (title, message, confirmLabel) => {
+        setConfirmOpen(true)
+        try {
+          return await context.ui.dialog.confirm({
+            title,
+            message,
+            label: { confirm: confirmLabel ?? "确认", cancel: "取消" },
+          })
+        } finally {
+          setConfirmOpen(false)
+        }
+      },
       onChange: (next) => setEmbeddingState(next),
       toast: (variant, message) => {
         context.ui.toast.show({
@@ -305,7 +313,12 @@ export default Plugin.define({
         }
         // 提高优先级并用 global 模式，确保焦点在输入框时 Tab/方向键仍由面板字段切换接管；
         // 仅面板真正聚焦时启用，避免面板打开但焦点在输入框/会话时抢占全局按键。
-        return { mode: "global", priority: 100, enabled: () => props.panel.focused, commands }
+        return {
+          mode: "global",
+          priority: 100,
+          enabled: () => props.panel.focused && !confirmOpen(),
+          commands,
+        }
       })
 
       // 选中项变化时把它滚入可视区域；子元素尚未挂载时 scrollChildIntoView 会忽略。
@@ -617,7 +630,12 @@ export default Plugin.define({
             },
           )
         }
-        return { mode: "global", priority: 100, enabled: () => props.panel.focused, commands }
+        return {
+          mode: "global",
+          priority: 100,
+          enabled: () => props.panel.focused && !confirmOpen(),
+          commands,
+        }
       })
 
       const hint = () => {
