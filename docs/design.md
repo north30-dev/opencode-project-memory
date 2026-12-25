@@ -2,7 +2,7 @@
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | v1.9 |
+| 文档版本 | v2.0 |
 | 日期 | 2026-12-25 |
 | 状态 | 0.1.0 已实现；0.2.0（Desktop GUI + TUI 面板 + 关键词检索 + M8 向量检索 + M9 全局向量配置与手动重建索引）已实现并通过自动化测试与本地 mock 验证，待用户验收后统一发布 |
 | 目标版本 | 0.2.0（GUI + TUI + 关键词检索 + 向量检索） |
@@ -634,14 +634,18 @@ export async function searchMemory(
 2. `semantic`/`hybrid`：
    - 无 `deps.embedding` → 直接关键词降级（`mode="keyword"`、`degraded=true`）；
    - 否则 `loadChunks(paths, "all")` → `syncVectorIndex`（按需创建/增量同步 `<记忆根>/.index/memory.db`）→ 按 scope 过滤参与打分的 chunks → `embed(queryPrefix + query)` → 归一化；
-   - `semantic`：对 scope chunks 做归一化点积全量扫描；未显式配置 `minScore` 时由全部候选分数分布计算自适应阈值（`score.ts`：最高分/中位数/均值/标准差；低分区平坦分布视为无命中，明显离群的高相关结果保留）并应用绝对地板 `ADAPTIVE_THRESHOLD_FLOOR = 0.39`（噪声查询顶分 0.33 也不会随分布下探过线，相关查询阈值仍可被抬升；触底时 `profile.thresholdFloorApplied=true`），显式 `minScore` 作为固定覆盖（不受地板影响）；精确包含查询串的 chunk 直通并优先；按分数降序 + 与关键词一致的 tie-break（较新 daily → 路径 → 行号 → chunkID）；命中带 `tier`、`semanticScore`（原始余弦）与校准到 0-1 的 `score`；
+   - `semantic`：对 scope chunks 做归一化点积全量扫描；未显式配置 `minScore` 时分两层阈值：
+     - 查询级自适应阈值（`resolveAdaptiveThreshold`）：由全部候选分数分布计算（最高分/中位数/均值/标准差；低分区平坦分布视为无命中，明显离群的高相关结果保留）；
+     - 模型级自适应地板（`calibrateModelFloor`）：对当前索引向量按 chunkID 稳定排序/抽样，统计 chunk 两两背景余弦分布并取高分位（`MODEL_FLOOR_QUANTILE=0.9`）；向量数不足 `MODEL_FLOOR_MIN_VECTORS=8` 时跳过；不使用任何针对特定模型实测的绝对余弦常量；模型/维度/prefix 变化触发索引重建后自动重算；
+     - 最终阈值 = max(查询级阈值, 模型地板)，模型地板实际抬升阈值时 `profile.thresholdFloorApplied=true`；显式 `minScore` 作为固定覆盖（不使用模型地板，也不受地板影响）；
+     - 精确包含查询串的 chunk 直通并优先；按分数降序 + 与关键词一致的 tie-break（较新 daily → 路径 → 行号 → chunkID）；命中带 `tier`、`semanticScore`（原始余弦）与校准到 0-1 的 `score`；
    - `hybrid`：`keywordSearch(scopeChunks, query)` + 语义候选（同一自适应阈值/覆盖，精确命中直通）→ `rrfFuse`（`k=60`，按 `chunkID` 去重，关键词命中始终保留，snippet 优先关键词，`source="hybrid"`，保留 `match`/`tier`/`keywordScore`/`semanticScore`/`rrfScore`）；排序按 exact→keyword/hybrid→semantic 分层再按校准后的 `score` 降序；
    - 对外 `score` 统一校准到 [0, 1]：keyword 用 `raw/(raw+1)`，semantic 用裁剪后的余弦，hybrid 用 RRF 的单调指数映射；exact 命中统一抬升到 (0.95, 1]，确保排序靠前分数更高且同一输入确定性稳定；
    - keyword 零结果且配置 embedding 时自动切换 hybrid，返回 `mode="hybrid"`、`requestedMode="keyword"`、`autoSwitched=true`；切换失败保留原 keyword 空结果；
-   - 输出 `profile`：模型、实际阈值与来源（adaptive/fixed）、是否触发地板（`thresholdFloorApplied`）、索引更新时间与 chunks、scope；
+   - 输出 `profile`：模型、实际阈值与来源（adaptive/fixed）、模型地板（`thresholdFloor`）、是否由模型地板抬升（`thresholdFloorApplied`）、索引更新时间与 chunks、scope；
    - 格式化层（`format.ts`）：
      - 路径相对化：记忆根内显示 `MEMORY.md` / `daily/YYYY-MM-DD.md`，公共前缀不重复；
-     - 默认短画像 `mode=... | degraded=... | model=...`；`verbose=true` 或异常（降级/零结果/阈值触底）时输出完整 `运行画像：...`（阈值、索引更新、chunks、scope、语料范围仅 `MEMORY.md + daily/*.md`，不含 AGENTS.md/README/源码）；
+     - 默认短画像 `mode=... | degraded=... | model=...`；`verbose=true` 或异常（降级/零结果/模型地板生效）时输出完整 `运行画像：...`（阈值后标注模型地板值）（阈值、索引更新、chunks、scope、语料范围仅 `MEMORY.md + daily/*.md`，不含 AGENTS.md/README/源码）；
      - 片段默认过滤 `#` 标题行、折叠空白并保留约 180 字正文（超出以 `……` 截断），配合 `[小节/日期]` 标签；关键词 snippet 保留完整 chunk 正文；
      - `compact=true` 只输出每条 `path:line score=... match=...`（无画像/分组/片段），供主动选用；
    - 成功返回 `mode=requested, degraded=false`；任一异常（配置/密钥/网络/超时/解析/维度/索引）记录不含密钥与正文的日志后回退关键词，返回 `mode="keyword", degraded=true`；
@@ -951,7 +955,7 @@ cleanup() → abort 订阅并清空所有缓存
 | `embedding.maxRetries` | number | 1 | 正整数；非法/`<=0` 回落默认；对网络错误/超时/429/5xx 生效，4xx（除 429）不重试 |
 | `embedding.queryPrefix` | string | `""` | 查询文本前缀，参与 meta 指纹 |
 | `embedding.passagePrefix` | string | `""` | chunk 前缀，参与 meta 指纹与 `content_hash` |
-| `embedding.minScore` | number? | 未设置（自适应 + 地板 0.39） | 可选覆盖值；非数字/非有限数视为未设置；限制在 `[-1, 1]`；未设置时按候选分数分布自适应计算阈值并应用绝对地板 0.39；显式覆盖不受地板影响；hybrid 只过滤语义候选，精确命中不受阈值限制 |
+| `embedding.minScore` | number? | 未设置（查询级自适应 + 模型级自适应地板） | 可选覆盖值；非数字/非有限数视为未设置；限制在 `[-1, 1]`；未设置时按候选分数分布自适应计算查询级阈值，并与模型向量背景分布自动标定的地板取较大值；显式覆盖不受地板影响；hybrid 只过滤语义候选，精确命中不受阈值限制 |
 
 注入不提供预算/模式开关：会话启动时始终注入 `MEMORY.md` 全文；需要关闭插件时使用 `"-project.memory"`。
 
@@ -1272,7 +1276,7 @@ jobs:
 | `assertDateAllowed` | 合法、未来日期、格式错误、闰日 |
 | `resolveProjectRoot` | Git 目录、`.git` 文件（worktree）、无 Git、嵌套目录 |
 | `chunkMemory` / `chunkDaily` | 按 `##` 定位并细分 `###`/列表/段落、按条目分段、空文件、标题边界、行号正确 |
-| `score` | 分数校准到 0-1 且单调、exact 抬升、自适应阈值对噪声/离群分布、绝对地板 0.39 与触底标记、显式覆盖不受地板影响、输入顺序无关且确定性 |
+| `score` | 分数校准到 0-1 且单调、exact 抬升、查询级自适应阈值对噪声/离群分布、模型地板由不同尺度向量分布自动标定且确定、向量不足跳过、显式覆盖不受地板影响、输入顺序无关 |
 | `format` | 短/完整画像切换、异常触发完整画像、相对路径、片段 180 字截断与标题过滤、compact 仅输出路径/行号/分数/匹配依据 |
 | `keywordSearch` | 标题加权、多词、大小写、日期倒序同分、snippet、limit |
 | `formatSearchResults` | 无结果提示、降级标记（`degraded=true`）、截断总数、路径/行号/标题/日期、分数/匹配依据、多行缩进片段、空片段 |

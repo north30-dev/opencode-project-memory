@@ -6,7 +6,7 @@
  * 与关键词检索保持一致。
  */
 import { chunkContainsExact } from "./keyword.ts"
-import { resolveAdaptiveThresholdDetailed, semanticConfidence } from "./score.ts"
+import { calibrateModelFloor, resolveSemanticThreshold, semanticConfidence } from "./score.ts"
 import type { MemoryChunk, SearchHit, SearchProvider, SearchProfile } from "./types.ts"
 
 const DAILY_DATE_HEADING = /^#\s+\d{4}-\d{2}-\d{2}\s*$/
@@ -65,13 +65,16 @@ export interface SemanticSearchResult {
   readonly hits: SearchHit[]
   readonly threshold?: number
   readonly thresholdMode?: SearchProfile["thresholdMode"]
+  /** 自动标定出的模型级地板（仅自适应模式返回）。 */
+  readonly thresholdFloor?: number
+  /** 模型地板实际抬高阈值时为 true。 */
   readonly thresholdFloorApplied?: boolean
 }
 
 /**
  * 在给定 chunks 中做余弦全量扫描并返回命中及实际阈值。
  * - `minScoreOverride` 显式提供时按固定阈值过滤；
- * - 省略时由全部候选分数分布计算自适应阈值（不随模型手工调参）；
+ * - 省略时由候选分数分布自适应计算查询级阈值，并与模型级地板（`modelFloor`）取较大值；
  * - 精确包含查询串的 chunk 直通阈值并优先排序；
  * - 对外 `score` 统一校准到 [0, 1]，原始余弦保留在 `semanticScore`。
  */
@@ -82,6 +85,7 @@ export function semanticSearchWithMeta(
   minScoreOverride?: number,
   limit?: number,
   exactQuery?: string,
+  modelFloor?: number,
 ): SemanticSearchResult {
   if (limit !== undefined && limit <= 0) return { hits: [] }
 
@@ -95,11 +99,12 @@ export function semanticSearchWithMeta(
   }
 
   const thresholdMode = minScoreOverride === undefined ? "adaptive" : "fixed"
-  const adaptive =
-    minScoreOverride === undefined
-      ? resolveAdaptiveThresholdDetailed(candidates.map((item) => item.score))
-      : undefined
-  const threshold = adaptive === undefined ? minScoreOverride : adaptive.threshold
+  const resolved = resolveSemanticThreshold(
+    candidates.map((item) => item.score),
+    minScoreOverride,
+    modelFloor,
+  )
+  const threshold = resolved.threshold
 
   const scored = candidates.filter((item) => {
     if (item.exact) return true
@@ -131,7 +136,8 @@ export function semanticSearchWithMeta(
     hits,
     ...(threshold === undefined ? {} : { threshold }),
     ...(thresholdMode === undefined ? {} : { thresholdMode }),
-    ...(adaptive?.floorApplied ? { thresholdFloorApplied: true } : {}),
+    ...(resolved.floor === undefined ? {} : { thresholdFloor: resolved.floor }),
+    ...(resolved.floorApplied ? { thresholdFloorApplied: true } : {}),
   }
 }
 
@@ -143,8 +149,17 @@ export function semanticSearch(
   minScore?: number,
   limit?: number,
   exactQuery?: string,
+  modelFloor?: number,
 ): SearchHit[] {
-  return semanticSearchWithMeta(chunks, queryVector, vectors, minScore, limit, exactQuery).hits
+  return semanticSearchWithMeta(
+    chunks,
+    queryVector,
+    vectors,
+    minScore,
+    limit,
+    exactQuery,
+    modelFloor,
+  ).hits
 }
 
 /** SemanticProvider 的依赖：按需把查询文本转为归一化向量，并访问当前 chunk 向量表。 */
@@ -161,7 +176,17 @@ export function createVectorProvider(options: VectorProviderOptions): SearchProv
     id: "semantic",
     async search(chunks, query, limit) {
       const queryVector = await options.embedQuery(query)
-      return semanticSearch(chunks, queryVector, options.vectors, options.minScore, limit, query)
+      const modelFloor =
+        options.minScore === undefined ? calibrateModelFloor(options.vectors)?.floor : undefined
+      return semanticSearch(
+        chunks,
+        queryVector,
+        options.vectors,
+        options.minScore,
+        limit,
+        query,
+        modelFloor,
+      )
     },
   }
 }

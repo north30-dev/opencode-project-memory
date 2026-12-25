@@ -168,7 +168,7 @@ describe("formatSearchResults 短/完整画像与 compact", () => {
     )
   })
 
-  test("阈值触底、降级或零结果时输出完整画像", () => {
+  test("模型地板生效、降级或零结果时输出完整画像", () => {
     const hit = {
       path: "/repo/.opencode/memory/MEMORY.md",
       chunkID: "c1",
@@ -186,12 +186,13 @@ describe("formatSearchResults 短/完整画像与 compact", () => {
         model: "m",
         threshold: 0.39,
         thresholdMode: "adaptive",
+        thresholdFloor: 0.39,
         thresholdFloorApplied: true,
         scope: "all",
       },
     })
     expect(floored).toContain("运行画像：")
-    expect(floored).toContain("阈值=0.39（自适应，已触底）")
+    expect(floored).toContain("阈值=0.39（自适应，模型地板=0.39 生效）")
   })
 
   test("compact=true 只返回 path:line score match", () => {

@@ -4,12 +4,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 检索阈值与校准常量集中命名（`src/memory/search/score.ts`），模型相关阈值不再使用写死默认值；查询级自适应、模型级地板与固定 `minScore` 覆盖职责分离，便于后续迭代。
+
 ### Added
 
 - 检索反馈第三轮改进（阈值地板、精简默认输出与可选参数）：
-  - 自适应阈值增加绝对地板 `0.39`（`ADAPTIVE_THRESHOLD_FLOOR`）：噪声查询顶分 0.33 时也不再随分布下探过线；相关查询仍可由自适应抬升；显式 `minScore` 覆盖不受地板影响；触底时 `profile.thresholdFloorApplied=true`。
+  - 自适应阈值增加模型级自适应地板：由当前 embedding 模型在索引向量上的背景相似度分布自动标定（确定性抽样、高分位，向量不足则跳过），不写死任何针对特定模型实测的绝对余弦值；最终阈值取查询级自适应阈值与模型地板较大值；显式 `minScore` 覆盖不受地板影响；地板生效时 `profile.thresholdFloor`/`thresholdFloorApplied=true`，运行画像显示模型地板值。
   - 路径相对化：记忆根内条目显示 `MEMORY.md` / `daily/YYYY-MM-DD.md`，不再重复绝对前缀。
-  - 运行画像分两档：默认短画像 `mode=... | degraded=... | model=...`；阈值、索引更新、chunks、scope 与语料范围整行仅在 `verbose=true` 或异常（降级/零结果/阈值触底）时输出。
+  - 运行画像分两档：默认短画像 `mode=... | degraded=... | model=...`；阈值、索引更新、chunks、scope 与语料范围整行仅在 `verbose=true` 或异常（降级/零结果/模型地板生效）时输出。
   - 片段默认过滤标题行、折叠空白并保留约 180 字正文（超出以 `……` 截断），配合 `[小节/日期]` 标签；关键词 snippet 保留完整细分 chunk 正文。
   - `memory_search` 新增可选 `compact=true`（仅返回 `path:line score=... match=...`）与 `verbose=true`（完整运行画像）；工具 schema 与校验同步。
 - 检索反馈第二轮改进（自适应阈值、默认模式、可读分数、分层与运行画像）：

@@ -42,7 +42,9 @@ export interface SearchProfile {
   readonly threshold?: number
   /** 阈值来源：自适应或用户显式 minScore 覆盖。 */
   readonly thresholdMode?: "adaptive" | "fixed"
-  /** 自适应阈值低于绝对下限并被地板抬升时为 true（格式化层视为异常，输出完整画像）。 */
+  /** 由当前模型向量背景自动标定出的模型级地板（仅自适应模式）。 */
+  readonly thresholdFloor?: number
+  /** 模型地板实际抬高了查询级阈值时为 true（格式化层视为异常，输出完整画像）。 */
   readonly thresholdFloorApplied?: boolean
   /** 索引最近更新时间（毫秒时间戳）。 */
   readonly indexUpdatedAt?: number

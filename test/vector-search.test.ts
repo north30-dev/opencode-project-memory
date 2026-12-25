@@ -200,8 +200,8 @@ describe("语义检索自适应阈值与稳定分数", () => {
   })
 })
 
-describe("语义检索绝对地板", () => {
-  test("无关查询噪声顶分低于 0.39 时返回空，不随分布下探", () => {
+describe("语义检索模型级地板", () => {
+  test("模型地板高于查询级自适应阈值时保留地板并过滤噪声", () => {
     const chunks = [
       chunk("a", { text: "## a\n恐龙" }),
       chunk("b", { text: "## b\n量子计算" }),
@@ -212,9 +212,36 @@ describe("语义检索绝对地板", () => {
       ["b", normalizeVector([0.33, Math.sqrt(1 - 0.33 ** 2)])],
       ["c", normalizeVector([0.25, Math.sqrt(1 - 0.25 ** 2)])],
     ])
-    const result = semanticSearchWithMeta(chunks, normalizeVector([1, 0]), vectors)
-    expect(result.threshold).toBeCloseTo(0.39)
+    const result = semanticSearchWithMeta(
+      chunks,
+      normalizeVector([1, 0]),
+      vectors,
+      undefined,
+      undefined,
+      undefined,
+      0.39,
+    )
+    expect(result.threshold).toBe(0.39)
+    expect(result.thresholdFloor).toBe(0.39)
     expect(result.thresholdFloorApplied).toBe(true)
     expect(result.hits).toEqual([])
+  })
+
+  test("显式 minScore 覆盖模型地板", () => {
+    const chunks = [chunk("a", { text: "## a\n内容" })]
+    const vectors = new Map([["a", normalizeVector([0.6, 0.8])]])
+    const result = semanticSearchWithMeta(
+      chunks,
+      normalizeVector([1, 0]),
+      vectors,
+      0.1,
+      undefined,
+      undefined,
+      0.9,
+    )
+    expect(result.threshold).toBe(0.1)
+    expect(result.thresholdMode).toBe("fixed")
+    expect(result.thresholdFloor).toBeUndefined()
+    expect(result.hits.map((hit) => hit.chunkID)).toEqual(["a"])
   })
 })

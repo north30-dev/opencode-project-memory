@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import {
-  ADAPTIVE_THRESHOLD_FLOOR,
+  calibrateModelFloor,
   hybridConfidence,
   keywordConfidence,
   resolveAdaptiveThreshold,
-  resolveAdaptiveThresholdDetailed,
+  resolveSemanticThreshold,
   semanticConfidence,
 } from "../src/memory/search/score.ts"
+import { normalizeVector } from "../src/memory/search/vector.ts"
 
 describe("分数校准", () => {
   test("keyword/semantic/hybrid 均落在 0-1 且随原始分单调递增", () => {
@@ -54,25 +55,58 @@ describe("自适应阈值", () => {
   })
 })
 
-describe("自适应阈值绝对地板", () => {
-  test("噪声查询顶分偏低时阈值被地板抬到 0.39 并标记触底", () => {
-    const detailed = resolveAdaptiveThresholdDetailed([0.3344, 0.33, 0.31, 0.28, 0.25])
-    expect(detailed.threshold).toBe(ADAPTIVE_THRESHOLD_FLOOR)
-    expect(detailed.floorApplied).toBe(true)
+describe("模型级自适应地板", () => {
+  /** 构造 8 个围绕 x 轴、角度跨度不同的归一化向量，模拟不同余弦尺度的模型。 */
+  function vectorsWithSpread(spread: number): Map<string, Float32Array> {
+    const map = new Map<string, Float32Array>()
+    for (let i = 0; i < 8; i++) {
+      const angle = -spread + (2 * spread * i) / 7
+      map.set(`v${i}`, normalizeVector([Math.cos(angle), Math.sin(angle)]))
+    }
+    return map
+  }
+
+  test("地板由当前模型向量分布自动标定，不同尺度模型得到不同地板", () => {
+    const narrow = calibrateModelFloor(vectorsWithSpread(0.25))
+    const wide = calibrateModelFloor(vectorsWithSpread(1.1))
+    expect(narrow).toBeDefined()
+    expect(wide).toBeDefined()
+    expect(narrow!.floor).toBeGreaterThan(wide!.floor)
+    expect(narrow!.floor).toBeLessThanOrEqual(1)
+    expect(wide!.floor).toBeGreaterThanOrEqual(-1)
   })
 
-  test("单候选低于地板被过滤，高于地板保留", () => {
-    const low = resolveAdaptiveThresholdDetailed([0.3])
-    expect(low.threshold).toBe(ADAPTIVE_THRESHOLD_FLOOR)
-    expect(low.floorApplied).toBe(true)
-    const high = resolveAdaptiveThresholdDetailed([0.45])
-    expect(high.threshold).toBe(0.45)
-    expect(high.floorApplied).toBe(false)
+  test("向量太少时不做地板标定，也不会硬套任何绝对阈值", () => {
+    const small = new Map([
+      ["a", normalizeVector([1, 0])],
+      ["b", normalizeVector([0, 1])],
+    ])
+    expect(calibrateModelFloor(small)).toBeUndefined()
   })
 
-  test("高分模型显著相关查询的阈值不受地板影响", () => {
-    const detailed = resolveAdaptiveThresholdDetailed([0.72, 0.48, 0.46, 0.45])
-    expect(detailed.threshold).toBeGreaterThan(ADAPTIVE_THRESHOLD_FLOOR)
-    expect(detailed.floorApplied).toBe(false)
+  test("同向量集合不同插入顺序得到完全相同的确定性地板", () => {
+    const vectors = vectorsWithSpread(0.6)
+    const reversed = new Map([...vectors.entries()].reverse())
+    expect(calibrateModelFloor(reversed)?.floor).toBe(calibrateModelFloor(vectors)?.floor)
+    expect(calibrateModelFloor(vectors)?.samples).toBe(calibrateModelFloor(reversed)?.samples)
+  })
+
+  test("模型地板与查询级自适应阈值取较大值，minScore 显式覆盖优先级最高", () => {
+    const adaptive = resolveSemanticThreshold([0.8, 0.2, 0.18, 0.15], undefined, undefined)
+    expect(adaptive.floorApplied).toBe(false)
+    expect(adaptive.threshold).toBeDefined()
+
+    const floored = resolveSemanticThreshold([0.8, 0.2, 0.18, 0.15], undefined, 0.65)
+    expect(floored.threshold).toBe(0.65)
+    expect(floored.floor).toBe(0.65)
+    expect(floored.floorApplied).toBe(true)
+
+    const lowerFloor = resolveSemanticThreshold([0.8, 0.2, 0.18, 0.15], undefined, 0.01)
+    expect(lowerFloor.threshold).toBe(adaptive.threshold)
+    expect(lowerFloor.floor).toBe(0.01)
+    expect(lowerFloor.floorApplied).toBe(false)
+
+    const fixed = resolveSemanticThreshold([0.8, 0.2, 0.18, 0.15], 0.9, 0.65)
+    expect(fixed).toEqual({ threshold: 0.9, floorApplied: false })
   })
 })

@@ -34,6 +34,7 @@ import type {
   SearchProfile,
   SearchScope,
 } from "./types.ts"
+import { calibrateModelFloor } from "./score.ts"
 import { normalizeVector, semanticSearchWithMeta } from "./vector.ts"
 import { syncVectorIndex } from "./vector-index.ts"
 
@@ -204,6 +205,10 @@ async function runVectorSearch(
     break
   }
 
+  // 模型级地板由当前索引向量背景分布自动标定，不依赖任何写死的余弦常数；
+  // 同一模型/语料/向量集合结果确定，模型或维度变化触发索引重建后自动重算。
+  const modelFloor =
+    embedding.minScore === undefined ? calibrateModelFloor(vectors)?.floor : undefined
   const semantic = semanticSearchWithMeta(
     scopeChunks,
     queryVector,
@@ -211,11 +216,13 @@ async function runVectorSearch(
     embedding.minScore,
     undefined,
     query,
+    modelFloor,
   )
   const profile: SearchProfile = {
     ...baseProfile,
     ...(semantic.threshold === undefined ? {} : { threshold: semantic.threshold }),
     ...(semantic.thresholdMode === undefined ? {} : { thresholdMode: semantic.thresholdMode }),
+    ...(semantic.thresholdFloor === undefined ? {} : { thresholdFloor: semantic.thresholdFloor }),
     ...(semantic.thresholdFloorApplied ? { thresholdFloorApplied: true } : {}),
   }
 

@@ -2,7 +2,7 @@
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | v1.9 |
+| 文档版本 | v2.0 |
 | 日期 | 2026-12-25 |
 | 状态 | 0.1.0 已实现；0.2.0（Desktop GUI + TUI 面板 + 关键词检索 + M8 向量检索 + M9 全局向量配置与手动重建索引）已实现并通过自动化测试与本地 mock 验证，待用户验收后统一发布 |
 | 目标版本 | 0.2.0（GUI + TUI + 关键词检索 + 向量检索） |
@@ -156,7 +156,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-4.4 | `date` 非法或超过今天时拒绝并给出清晰错误 | P1 |
 | FR-4.5 | 工具在 Code Mode 下可调用，命名空间为 `memory` | P0 |
 | FR-4.6 | 不提供 `memory_read` / `memory_list`（读取全文与列目录复用内置 Read/Glob） | P0 |
-| FR-4.7 | 提供工具 `memory_search`：入参 `query`（必填）、`mode`（可选；默认自动：配置 embedding 用 `hybrid`，否则 `keyword`）、`scope`（`all`/`memory`/`daily`，默认 `all`）、`limit`（**必填**正整数，上限 50，缺失或非法拒绝，超过上限截断并明确提示）、`compact`（可选布尔；true 时每条只返回 `path:line score=... match=...`）、`verbose`（可选布尔；true 时输出完整运行画像）；keyword 零结果且配置 embedding 时自动切换 hybrid 并说明 `requested=keyword（已自动切换）`；默认返回相对路径（`MEMORY.md` / `daily/YYYY-MM-DD.md`）、行号范围、标题/日期标签、约 150~200 字正文片段（默认 180 字，超出以 `……` 截断，过滤标题行）、统一 0-1 分数 `score` 与匹配依据 `match`（hybrid 含 `kw`/`sem` 原始分），按 exact/keyword/semantic 分层展示；默认仅输出短画像 `mode=... | degraded=... | model=...`，阈值/索引更新时间/chunks/scope/语料范围整行仅在 `verbose=true` 或异常（降级/零结果/阈值触底）时输出；`degraded=true` 与截断前总数可见；无结果时说明语料边界并建议减少关键词或改用 semantic/hybrid | P0 |
+| FR-4.7 | 提供工具 `memory_search`：入参 `query`（必填）、`mode`（可选；默认自动：配置 embedding 用 `hybrid`，否则 `keyword`）、`scope`（`all`/`memory`/`daily`，默认 `all`）、`limit`（**必填**正整数，上限 50，缺失或非法拒绝，超过上限截断并明确提示）、`compact`（可选布尔；true 时每条只返回 `path:line score=... match=...`）、`verbose`（可选布尔；true 时输出完整运行画像）；keyword 零结果且配置 embedding 时自动切换 hybrid 并说明 `requested=keyword（已自动切换）`；默认返回相对路径（`MEMORY.md` / `daily/YYYY-MM-DD.md`）、行号范围、标题/日期标签、约 150~200 字正文片段（默认 180 字，超出以 `……` 截断，过滤标题行）、统一 0-1 分数 `score` 与匹配依据 `match`（hybrid 含 `kw`/`sem` 原始分），按 exact/keyword/semantic 分层展示；默认仅输出短画像 `mode=... | degraded=... | model=...`，阈值/索引更新时间/chunks/scope/语料范围整行仅在 `verbose=true` 或异常（降级/零结果/模型地板生效）时输出；`degraded=true` 与截断前总数可见；无结果时说明语料边界并建议减少关键词或改用 semantic/hybrid | P0 |
 
 ### FR-5 命令
 
@@ -177,9 +177,9 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-6.1 | 支持 `options.autoGitignore`（布尔，默认 false）：为 true 时 `/memory-init` 自动追加忽略行 | P2 |
 | FR-6.2 | 非法配置值必须回落到默认值，不得导致插件加载失败（除类型完全错误） | P0 |
 | FR-6.3 | 配置读取失败时使用默认值并记录日志 | P0 |
-| FR-6.4 | 支持可选 `options.embedding`（`baseURL`/`model` 必填，`apiKeyEnv`/`batchSize`/`timeoutMs`/`maxRetries`/`queryPrefix`/`passagePrefix`/`minScore` 可选）：缺失或必填非法时禁用向量检索；`options.embedding` 只接受 `apiKeyEnv`（不接受明文 `apiKey`），不写日志/不返回客户端/不写入索引；非法数值回落默认值；`minScore` 是**可选覆盖值**（省略时使用自适应阈值，并应用绝对地板 0.39 防止噪声查询随分布下探），合法数值限制在 `[-1, 1]`，非数字/非有限数视为未设置 | P0 |
+| FR-6.4 | 支持可选 `options.embedding`（`baseURL`/`model` 必填，`apiKeyEnv`/`batchSize`/`timeoutMs`/`maxRetries`/`queryPrefix`/`passagePrefix`/`minScore` 可选）：缺失或必填非法时禁用向量检索；`options.embedding` 只接受 `apiKeyEnv`（不接受明文 `apiKey`），不写日志/不返回客户端/不写入索引；非法数值回落默认值；`minScore` 是**可选覆盖值**（省略时由查询级自适应阈值与模型级自适应地板共同决定，不含任何针对特定模型写死的绝对余弦值），合法数值限制在 `[-1, 1]`，非数字/非有限数视为未设置 | P0 |
 | FR-6.5 | 全局运行时 embedding 配置：保存于宿主 `ctx.storage`（key `embedding.config`，durable JSON，插件作用域，全局所有项目共享，不写项目记忆目录/索引/`opencode.jsonc`）；优先级为 storage 运行时配置 > `options.embedding` > 禁用；每次解析直接读取 `ctx.storage`（不缓存旧值），保存/清除后所有项目与插件实例下一次解析立即生效（无需重启）；storage 不可用/读取失败/内容非法时记录不含密钥的 warn 并回退 `options.embedding` | P0 |
-| FR-6.6 | 运行时配置字段：`version=1`、`baseURL`（http/https、去尾部斜杠、无空白）、`model`（trim 非空）必填；可选 `apiKey`、`apiKeyEnv`（环境变量名）、`batchSize`/`timeoutMs`/`maxRetries`（正整数默认 32/30000/1）、`queryPrefix`/`passagePrefix`（默认空串）、`minScore`（可选覆盖值，省略时自适应阈值并应用绝对地板 0.39；限制 `[-1, 1]`；非数字/非有限数视为未设置）；`apiKey` 优先于 `apiKeyEnv`，两者都可为空（本地无鉴权服务）。保存时校验失败返回 `invalid_input` 且不写 storage；`apiKey` 留空/未传保持已有 key，`clearApiKey: true` 清除；清除运行时配置移除 storage key 并回退 `options.embedding` | P0 |
+| FR-6.6 | 运行时配置字段：`version=1`、`baseURL`（http/https、去尾部斜杠、无空白）、`model`（trim 非空）必填；可选 `apiKey`、`apiKeyEnv`（环境变量名）、`batchSize`/`timeoutMs`/`maxRetries`（正整数默认 32/30000/1）、`queryPrefix`/`passagePrefix`（默认空串）、`minScore`（可选覆盖值，省略时使用查询级自适应阈值 + 模型级自适应地板；限制 `[-1, 1]`；非数字/非有限数视为未设置）；`apiKey` 优先于 `apiKeyEnv`，两者都可为空（本地无鉴权服务）。保存时校验失败返回 `invalid_input` 且不写 storage；`apiKey` 留空/未传保持已有 key，`clearApiKey: true` 清除；清除运行时配置移除 storage key 并回退 `options.embedding` | P0 |
 | FR-6.7 | `memory_search` 工具、RPC `search`、`testEmbedding`、`reindexEmbedding` 每次调用都解析最新有效配置；保存新 `model`/前缀后旧索引指纹不匹配（`matchesConfig=false`），首次 semantic/hybrid 搜索仍按 M8 自动重建或用户手动重建，不混用旧向量 | P0 |
 
 ### FR-7 开关与卸载
@@ -224,7 +224,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-10.1 | 导出 `./rpc`，RPC id 固定为 `project-memory`，由服务端 `ctx.rpc.register` 实现 | P0 |
 | FR-10.2 | `overview`：返回 `MEMORY.md` 全文、字符数、daily 列表（日期、条目数、修改时间）、项目根 | P0 |
 | FR-10.3 | `readDaily`：按 `YYYY-MM-DD` 读取某天日志；非法/未来日期拒绝，文件不存在返回空结果而非错误 | P0 |
-| FR-10.4 | `search`：入参含 `query`、`mode`（`keyword` / `semantic` / `hybrid`，省略时配置 embedding 用 hybrid 否则 keyword）、`scope`、`sessionID`；用户搜索不传 `limit`、返回全部命中；出参含 `mode`、`degraded`、`hits[]`，可带 `requestedMode`、`autoSwitched`、`profile`（模型/实际阈值及来源/是否触底/索引更新时间/chunks/scope）与带 limit 时的 `total`/`truncated` | P0 |
+| FR-10.4 | `search`：入参含 `query`、`mode`（`keyword` / `semantic` / `hybrid`，省略时配置 embedding 用 hybrid 否则 keyword）、`scope`、`sessionID`；用户搜索不传 `limit`、返回全部命中；出参含 `mode`、`degraded`、`hits[]`，可带 `requestedMode`、`autoSwitched`、`profile`（模型/实际阈值及来源/模型地板值/是否由模型地板抬升/索引更新时间/chunks/scope）与带 limit 时的 `total`/`truncated` | P0 |
 | FR-10.5 | `hits[]` 固定包含 `path`、`lines`、`snippet`、`score`（统一校准到 0-1 且排序靠前分数更高）、`chunkID`、`source`，并可带 `date`、`heading`、`match`（`exact`/`keyword`/`semantic`/`hybrid`）、`tier`（exact/keyword/semantic 分层）、`keywordScore`、`semanticScore`（原始分）、`rrfScore`（hybrid 原始 RRF 分），为判断命中可信度与混合来源提供依据 | P0 |
 | FR-10.6 | 配置有效 `options.embedding` 时 `semantic`/`hybrid` 使用向量检索并返回实际模式与 `degraded: false`；未配置、密钥缺失、网络/超时/解析/维度/索引失败时降级为 `keyword` 并置 `degraded: true`，不报错 | P0 |
 | FR-10.7 | 分块规则固定：`MEMORY.md` 先按 `##` 定位，再在段落内按 `###` 子标题、列表条目与段落细分为更小分块（每块保留所属 `##` 标题）；daily 按 `- ` 列表条目分段（新格式 `- HH:MM — `，兼容无时间戳的旧条目）；关键词与向量共用同一分块结果，分块版本变化时索引自动重建 | P0 |
@@ -232,7 +232,7 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | FR-10.9 | 所有 RPC 方法返回结构化错误（类型 + 消息），不得把异常原文直接抛给 GUI | P1 |
 | FR-10.10 | 写入类 RPC（`appendDaily`、`consolidate`）在 0.2.0 不提供；后续实现时复用 `memory/store.ts` 的追加与原子写 | P1 |
 | FR-10.11 | 向量索引固定为 `<记忆根>/.index/memory.db`（Bun 内置 `bun:sqlite`），普通表 `meta` + `chunks`，向量为归一化 Float32 BLOB；`meta` 记录 `version/provider/model/dim/chunker/passage_prefix/query_prefix`，任一变化视为失效并重建；索引只存定位元数据、`content_hash` 与向量，不存正文；首次 `semantic`/`hybrid` 时按需创建，删除后自动重建 | P0 |
-| FR-10.12 | 检索层以 `SearchProvider` / `EmbeddingProvider` 接口隔离；提供 `KeywordProvider`（按空白/标点/驼峰/路径分隔符分词并保留完整片段，过滤纯标点/emoji/常见停用词）、OpenAI 兼容 `EmbeddingProvider`（显式 opt-in，批处理/超时/重试）、`VectorProvider`（归一化点积全量扫描，未显式配置 `minScore` 时按候选分数分布自适应阈值并配绝对地板 0.39，确定性可复现）与 `HybridProvider`（RRF `k=60` 融合去重，分层排序 exact→keyword/hybrid→semantic，同输入结果与分数稳定） | P0 |
+| FR-10.12 | 检索层以 `SearchProvider` / `EmbeddingProvider` 接口隔离；提供 `KeywordProvider`（按空白/标点/驼峰/路径分隔符分词并保留完整片段，过滤纯标点/emoji/常见停用词）、OpenAI 兼容 `EmbeddingProvider`（显式 opt-in，批处理/超时/重试）、`VectorProvider`（归一化点积全量扫描，未显式配置 `minScore` 时按候选分数分布计算查询级自适应阈值，并与当前模型向量背景相似度自动标定的模型级地板取较大值；不使用写死的绝对余弦阈值，确定性可复现）与 `HybridProvider`（RRF `k=60` 融合去重，分层排序 exact→keyword/hybrid→semantic，同输入结果与分数稳定） | P0 |
 | FR-10.20 | 精确命中优先与分层：查询整串在 chunk 中（大小写不敏感）精确出现时标记 `match="exact"`/`tier="exact"`，keyword/semantic/hybrid 均排在最前并跳过语义阈值；hybrid 保留 `keywordScore`/`semanticScore`/`rrfScore`/`match`/`tier`，格式化为分层分组；统一 0-1 分数使 exact 最高、hybrid 不再输出 0.03、同输入分数与排序稳定；默认输出短画像，verbose 或异常时输出完整运行画像与语料边界说明；路径相对化、片段默认约 180 字并带小节标签、compact 可选；keyword 零结果且配置 embedding 时自动切换 hybrid 并说明；无结果提示语料边界与减少关键词/改用 semantic/hybrid | P0 |
 | FR-10.13 | RPC 事件至少包含 `updated`（`{ path }`）、`searchRequested`（对象数据：必填 `sessionID`，可选 `query`/`mode`/`scope`/`error`）与 `embeddingRequested`（必填 `sessionID`，可选 `error`）；事件数据必须为 object，不使用 `pattern`/`oneOf` 等宿主校验可能不兼容的关键字 | P0 |
 | FR-10.14 | 新增 5 个 RPC 方法（id 仍为 `project-memory`，schema 不使用 `pattern`/`oneOf`，只接受 `sessionID` 等受控字段，不接受客户端路径）：`embeddingStatus`、`saveEmbeddingConfig`、`clearEmbeddingConfig`、`testEmbedding`、`reindexEmbedding`；错误码复用 `invalid_input`/`unavailable`，新增 `not_configured: errorSchema("reason")`；不把异常原文直接抛给客户端 | P0 |
@@ -348,8 +348,8 @@ OpenCode 只提供"指令注入"级别的机制，没有"记忆"这一层：
 | AC-46 | 未设置 `minScore` 更换不同分数分布的 fake embedding 模型 | 阈值随候选分数分布自适应，低分平坦噪声返回空，明确离群的高相关结果保留；显式配置 `minScore` 时固定覆盖仍生效；同一输入重复搜索阈值/结果/分数完全一致 |
 | AC-47 | 配置 embedding 后不传 `mode` 搜索长句；或显式 `mode=keyword` 搜零结果长句 | 未传 mode 默认走 hybrid；keyword 零结果自动切换 hybrid，输出包含 `requested=keyword（已自动切换）` 与运行画像，无需二次调用 |
 | AC-48 | 检查工具输出分数与分层 | `score` 统一在 0-1 且排序靠前分数更高（exact 接近 1，hybrid 不再显示 0.03，keyword 不再出现未校准整数）；精确命中与语义结果分组展示；运行画像包含模型名、实际阈值及来源、degraded、索引更新时间、索引 chunks、scope 与语料范围（仅 MEMORY.md+daily/*.md，不含 AGENTS.md/README/源码） |
-| AC-49 | 无关 query（噪声分数顶分 < 0.39）与相关 query | 噪声查询即使顶分 0.33 也因绝对地板 0.39 返回空（不随分布下探）；相关查询阈值仍可由自适应抬升；显式 `minScore` 覆盖不受地板影响；触底时 `profile.thresholdFloorApplied=true` 并输出完整画像 |
-| AC-50 | 检查 `memory_search` 默认输出、`verbose=true`、`compact=true` | 默认输出短画像（无阈值/索引/scope/语料范围）、相对路径（`MEMORY.md` / `daily/...`）、约 180 字片段与 `[小节/日期]` 标签；`verbose=true` 或降级/零结果/阈值触底时输出完整运行画像；`compact=true` 只输出 `path:line score=... match=...` |
+| AC-49 | 两个余弦尺度不同的 fake embedding 模型 + 噪声 query | 模型地板由各自索引向量背景相似度自动标定（不是固定 0.39）；尺度不同得到不同地板；实际阈值取查询级自适应阈值与模型地板的较大值；向量太少时跳过地板；显式 `minScore` 固定覆盖且不受地板影响；地板生效时 `profile.thresholdFloor`/`thresholdFloorApplied` 可见并触发完整画像 |
+| AC-50 | 检查 `memory_search` 默认输出、`verbose=true`、`compact=true` | 默认输出短画像（无阈值/索引/scope/语料范围）、相对路径（`MEMORY.md` / `daily/...`）、约 180 字片段与 `[小节/日期]` 标签；`verbose=true` 或降级/零结果/模型地板生效时输出完整运行画像（含模型地板值）；`compact=true` 只输出 `path:line score=... match=...` |
 | AC-45 | `MEMORY.md` 的 `##` 段落含 `###` 子标题/多条列表项 | 检索分块细分为子标题/条目/段落，行号指向命中条目，片段不再返回整段混合主题；分块版本升级为 2 后旧索引自动重建 |
 
 ---

@@ -437,3 +437,71 @@ describe("searchMemory 自适应阈值、自动切换与运行画像", () => {
     })
   })
 })
+
+describe("searchMemory 模型级自适应地板", () => {
+  async function seedMany(dir: string): Promise<void> {
+    const paths = memoryPathsForRoot(dir)
+    await mkdir(paths.dailyDir, { recursive: true })
+    const lines = ["# 2026-12-15", ""]
+    for (let i = 0; i < 10; i++) lines.push(`- 10:${String(i).padStart(2, "0")} — item ${i}`)
+    await writeFile(paths.dailyFile("2026-12-15"), lines.join("\n"), "utf8")
+  }
+
+  function spreadProvider(model: string, spread: number): EmbeddingProvider {
+    return createFakeProvider(
+      (texts) =>
+        texts.map((text) => {
+          const match = /item (\d+)/.exec(text)
+          if (!match) return [0, 1]
+          const index = Number(match[1])
+          const angle = -spread + (2 * spread * index) / 9
+          return [Math.cos(angle), Math.sin(angle)]
+        }),
+      model,
+    )
+  }
+
+  test("同一查询在不同模型余弦分布下自动得到不同地板并写入画像", async () => {
+    const results: number[] = []
+    for (const [model, spread] of [
+      ["cluster-model", 0.15],
+      ["spread-model", 1.2],
+    ] as const) {
+      await withTempDir(async (dir) => {
+        await seedMany(dir)
+        const output = await searchMemory(
+          memoryPathsForRoot(dir),
+          { query: "find me", mode: "semantic" },
+          {
+            embedding: { ...EMBEDDING, model, minScore: undefined },
+            embeddingProvider: spreadProvider(model, spread),
+          },
+        )
+        expect(output.profile?.thresholdMode).toBe("adaptive")
+        expect(output.profile?.thresholdFloor).toBeDefined()
+        expect(output.profile?.threshold).toBeGreaterThanOrEqual(
+          output.profile?.thresholdFloor ?? 0,
+        )
+        results.push(output.profile?.thresholdFloor ?? 0)
+      })
+    }
+    expect(results[0]).toBeGreaterThan(results[1] ?? 0)
+  })
+
+  test("显式 minScore 固定覆盖时不使用模型地板", async () => {
+    await withTempDir(async (dir) => {
+      await seedMany(dir)
+      const output = await searchMemory(
+        memoryPathsForRoot(dir),
+        { query: "find me", mode: "semantic" },
+        {
+          embedding: { ...EMBEDDING, minScore: 0.95 },
+          embeddingProvider: spreadProvider("fixed-model", 0.15),
+        },
+      )
+      expect(output.profile?.thresholdMode).toBe("fixed")
+      expect(output.profile?.threshold).toBe(0.95)
+      expect(output.profile?.thresholdFloor).toBeUndefined()
+    })
+  })
+})

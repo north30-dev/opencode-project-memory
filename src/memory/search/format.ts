@@ -2,7 +2,7 @@
  * 检索结果的文本格式化：给 AI 工具/命令返回紧凑、可读的列表。
  * 默认输出短画像（mode/degraded/model）、相对路径、行号、标题/日期、统一 0-1 分数与
  * 匹配依据，并按 exact/keyword/semantic 分层展示；片段默认保留约 180 字正文并带标签。
- * verbose=true 或异常（降级/自动切换/零结果/阈值触底）时输出完整运行画像与语料边界；
+ * verbose=true 或异常（降级/自动切换/零结果/模型地板生效）时输出完整运行画像与语料边界；
  * compact=true 只输出 `path:line score match`；降级、截断与无结果都会明确说明。
  */
 import type { SearchHit, SearchOutput, SearchTier } from "./types.ts"
@@ -76,12 +76,10 @@ function formatFullProfile(output: SearchOutput): string {
   const profile = output.profile
   const parts = [formatShortProfile(output)]
   if (profile?.threshold !== undefined) {
-    const thresholdNote =
-      profile.thresholdMode === "fixed"
-        ? "手动覆盖"
-        : profile.thresholdFloorApplied
-          ? "自适应，已触底"
-          : "自适应"
+    let thresholdNote = profile.thresholdMode === "fixed" ? "手动覆盖" : "自适应"
+    if (profile.thresholdMode !== "fixed" && profile.thresholdFloor !== undefined) {
+      thresholdNote += `，模型地板=${formatScore(profile.thresholdFloor)}${profile.thresholdFloorApplied ? " 生效" : ""}`
+    }
     parts.push(`阈值=${formatScore(profile.threshold)}（${thresholdNote}）`)
   } else {
     parts.push("阈值=不适用")

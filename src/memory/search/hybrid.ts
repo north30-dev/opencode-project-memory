@@ -9,7 +9,7 @@
  * - 精确命中完整查询的 chunk 优先，其余按 RRF 分数降序与 tie-break 规则排序。
  */
 import { keywordSearch } from "./keyword.ts"
-import { hybridConfidence } from "./score.ts"
+import { calibrateModelFloor, hybridConfidence } from "./score.ts"
 import type { MemoryChunk, SearchHit, SearchProvider, SearchTier } from "./types.ts"
 import { compareChunkOrder, semanticSearch } from "./vector.ts"
 
@@ -113,6 +113,8 @@ export function createHybridProvider(options: HybridProviderOptions): SearchProv
     async search(chunks, query, limit) {
       const keywordHits = keywordSearch(chunks, query, undefined)
       const queryVector = await options.embedQuery(query)
+      const modelFloor =
+        options.minScore === undefined ? calibrateModelFloor(options.vectors)?.floor : undefined
       const semanticHits = semanticSearch(
         chunks,
         queryVector,
@@ -120,6 +122,7 @@ export function createHybridProvider(options: HybridProviderOptions): SearchProv
         options.minScore,
         undefined,
         query,
+        modelFloor,
       )
       return rrfFuse(keywordHits, semanticHits, chunks, limit)
     },
