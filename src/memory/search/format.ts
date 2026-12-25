@@ -1,12 +1,22 @@
 /**
  * 检索结果的文本格式化：给 AI 工具/命令返回紧凑、可读的列表。
- * 输出明确包含运行画像（模型/阈值/索引时间/语料边界）、路径、行号范围、标题/日期、
- * 统一 0-1 分数与匹配依据，并按 exact/keyword/semantic 分层展示；降级、自动切换、
- * 截断与无结果都会明确说明。
+ * 默认输出短画像（mode/degraded/model）、相对路径、行号、标题/日期、统一 0-1 分数与
+ * 匹配依据，并按 exact/keyword/semantic 分层展示；片段默认保留约 180 字正文并带标签。
+ * verbose=true 或异常（降级/自动切换/零结果/阈值触底）时输出完整运行画像与语料边界；
+ * compact=true 只输出 `path:line score match`；降级、截断与无结果都会明确说明。
  */
 import type { SearchHit, SearchOutput, SearchTier } from "./types.ts"
 
 const CORPUS_NOTE = "MEMORY.md + daily/*.md（仅项目记忆，不含 AGENTS.md/README/源码）"
+/** 片段默认保留的最大正文字符数（150~200 字区间，超出以省略号截断）。 */
+const SNIPPET_MAX_CHARS = 180
+const MARKDOWN_HEADING_PATTERN = /^#{1,6}\s/
+
+/** 格式化选项：compact 只回路径/行号/分数/匹配依据；verbose 强制完整画像。 */
+export interface FormatSearchOptions {
+  readonly compact?: boolean
+  readonly verbose?: boolean
+}
 
 /** 行号范围格式：单行为 `:N`，多行为 `:N-M`，缺失时为空串。 */
 function formatRange(hit: SearchHit): string {
@@ -15,6 +25,15 @@ function formatRange(hit: SearchHit): string {
   if (start === undefined) return ""
   if (end === undefined || end === start) return `:${start}`
   return `:${start}-${end}`
+}
+
+/** 相对路径：记忆根内的文件显示为 `MEMORY.md` / `daily/YYYY-MM-DD.md`，其他保持原路径。 */
+function displayPath(path: string): string {
+  const normalized = path.replace(/\\/g, "/")
+  const marker = "/.opencode/memory/"
+  const index = normalized.lastIndexOf(marker)
+  if (index !== -1) return normalized.slice(index + marker.length)
+  return path
 }
 
 /** 优先用段落标题，其次用 daily 日期作为结果标签。 */
@@ -41,19 +60,29 @@ function formatHitMeta(hit: SearchHit): string {
   return parts.join(" ")
 }
 
-/** 运行画像一行：模型名、实际阈值、降级、索引更新时间/范围、scope 与语料边界。 */
-function formatProfile(output: SearchOutput): string {
-  const profile = output.profile
+/** 默认短画像：常驻有用的 mode/degraded/model（字段原样，不做短名或截断）。 */
+function formatShortProfile(output: SearchOutput): string {
   const parts = [`mode=${output.mode}`]
   if (output.requestedMode !== undefined && output.requestedMode !== output.mode) {
     parts.push(`requested=${output.requestedMode}${output.autoSwitched ? "（已自动切换）" : ""}`)
   }
   parts.push(`degraded=${output.degraded}`)
-  parts.push(`model=${profile?.model ?? "未启用"}`)
+  parts.push(`model=${output.profile?.model ?? "未启用"}`)
+  return parts.join(" | ")
+}
+
+/** 完整运行画像：阈值、索引更新时间/范围、scope 与语料边界，用于 verbose 或异常场景。 */
+function formatFullProfile(output: SearchOutput): string {
+  const profile = output.profile
+  const parts = [formatShortProfile(output)]
   if (profile?.threshold !== undefined) {
-    parts.push(
-      `阈值=${formatScore(profile.threshold)}（${profile.thresholdMode === "fixed" ? "手动覆盖" : "自适应"}）`,
-    )
+    const thresholdNote =
+      profile.thresholdMode === "fixed"
+        ? "手动覆盖"
+        : profile.thresholdFloorApplied
+          ? "自适应，已触底"
+          : "自适应"
+    parts.push(`阈值=${formatScore(profile.threshold)}（${thresholdNote}）`)
   } else {
     parts.push("阈值=不适用")
   }
@@ -66,6 +95,21 @@ function formatProfile(output: SearchOutput): string {
   parts.push(`scope=${profile?.scope ?? "all"}`)
   parts.push(`语料范围=${CORPUS_NOTE}`)
   return `运行画像：${parts.join(" | ")}`
+}
+
+/** 片段展示：过滤标题行、折叠空白并保留约 180 字正文，超出以省略号截断。 */
+function formatSnippet(snippet: string): string {
+  const collapsed = snippet
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !MARKDOWN_HEADING_PATTERN.test(line))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+  if (collapsed === "") return "（无片段）"
+  const chars = [...collapsed]
+  if (chars.length <= SNIPPET_MAX_CHARS) return collapsed
+  return `${chars.slice(0, SNIPPET_MAX_CHARS).join("")}……`
 }
 
 /** 结果分层：优先使用显式 tier，其次由 match/source 推导。 */
@@ -85,9 +129,24 @@ const TIER_TITLES: Record<SearchTier, string> = {
 
 /**
  * 把搜索结果格式化成给 AI 阅读的紧凑文本。
- * 工具与命令共用；运行画像始终输出，多分层时加入分组标题。
+ * - compact=true：每条仅 `path:line score=... match=...`，不输出画像/分组/片段；
+ * - 默认：短画像 + 分层 + 片段（约 180 字），异常或 verbose=true 时输出完整画像；
+ * - 无结果始终输出完整画像与语料边界说明。
  */
-export function formatSearchResults(output: SearchOutput): string {
+export function formatSearchResults(
+  output: SearchOutput,
+  options: FormatSearchOptions = {},
+): string {
+  if (options.compact) {
+    if (output.hits.length === 0) return "没有找到匹配的记忆。"
+    return output.hits
+      .map(
+        (hit) =>
+          `${displayPath(hit.path)}${formatRange(hit)} score=${formatScore(hit.score)} match=${hit.match ?? hit.source}`,
+      )
+      .join("\n")
+  }
+
   const lines: string[] = []
 
   if (output.degraded) {
@@ -96,7 +155,9 @@ export function formatSearchResults(output: SearchOutput): string {
   if (output.autoSwitched) {
     lines.push("提示：keyword 检索无结果，已自动切换为 hybrid 检索。")
   }
-  lines.push(formatProfile(output))
+  const anomaly =
+    output.degraded || output.hits.length === 0 || output.profile?.thresholdFloorApplied === true
+  lines.push(options.verbose || anomaly ? formatFullProfile(output) : formatShortProfile(output))
 
   if (output.hits.length === 0) {
     lines.push("没有找到匹配的记忆。")
@@ -132,16 +193,9 @@ export function formatSearchResults(output: SearchOutput): string {
       index++
       const label = hitLabel(hit)
       lines.push(
-        `${index}. ${hit.path}${formatRange(hit)}${label === "" ? "" : ` [${label}]`} ${formatHitMeta(hit)}`,
+        `${index}. ${displayPath(hit.path)}${formatRange(hit)}${label === "" ? "" : ` [${label}]`} ${formatHitMeta(hit)}`,
       )
-      const snippetLines = hit.snippet.split("\n")
-      if (snippetLines.length === 0 || (snippetLines.length === 1 && snippetLines[0] === "")) {
-        lines.push("   （无片段）")
-      } else {
-        for (const snippetLine of snippetLines) {
-          lines.push(`   ${snippetLine}`)
-        }
-      }
+      lines.push(`   ${formatSnippet(hit.snippet)}`)
     }
   }
 

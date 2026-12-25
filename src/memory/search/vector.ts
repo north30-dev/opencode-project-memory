@@ -6,7 +6,7 @@
  * 与关键词检索保持一致。
  */
 import { chunkContainsExact } from "./keyword.ts"
-import { resolveAdaptiveThreshold, semanticConfidence } from "./score.ts"
+import { resolveAdaptiveThresholdDetailed, semanticConfidence } from "./score.ts"
 import type { MemoryChunk, SearchHit, SearchProvider, SearchProfile } from "./types.ts"
 
 const DAILY_DATE_HEADING = /^#\s+\d{4}-\d{2}-\d{2}\s*$/
@@ -65,6 +65,7 @@ export interface SemanticSearchResult {
   readonly hits: SearchHit[]
   readonly threshold?: number
   readonly thresholdMode?: SearchProfile["thresholdMode"]
+  readonly thresholdFloorApplied?: boolean
 }
 
 /**
@@ -94,10 +95,11 @@ export function semanticSearchWithMeta(
   }
 
   const thresholdMode = minScoreOverride === undefined ? "adaptive" : "fixed"
-  const threshold =
+  const adaptive =
     minScoreOverride === undefined
-      ? resolveAdaptiveThreshold(candidates.map((item) => item.score))
-      : minScoreOverride
+      ? resolveAdaptiveThresholdDetailed(candidates.map((item) => item.score))
+      : undefined
+  const threshold = adaptive === undefined ? minScoreOverride : adaptive.threshold
 
   const scored = candidates.filter((item) => {
     if (item.exact) return true
@@ -129,6 +131,7 @@ export function semanticSearchWithMeta(
     hits,
     ...(threshold === undefined ? {} : { threshold }),
     ...(thresholdMode === undefined ? {} : { thresholdMode }),
+    ...(adaptive?.floorApplied ? { thresholdFloorApplied: true } : {}),
   }
 }
 

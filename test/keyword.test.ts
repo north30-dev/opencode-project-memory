@@ -47,10 +47,10 @@ describe("keywordSearch", () => {
     expect(hits.map((hit) => hit.date)).toEqual(["2026-12-15", "2026-12-14"])
   })
 
-  test("snippet 取块内命中行前后各一行", () => {
+  test("snippet 保留完整 chunk 正文（不含标题），格式化层再截断", () => {
     const chunk = memoryChunk("部署", "第一行\ndeploy 命中行\n第三行\n第四行")
     const hits = keywordSearch([chunk], "deploy")
-    expect(hits[0]?.snippet).toBe("第一行\ndeploy 命中行\n第三行")
+    expect(hits[0]?.snippet).toBe("第一行\ndeploy 命中行\n第三行\n第四行")
 
     const daily = chunkDaily(
       "/repo/daily/2026-12-15.md",

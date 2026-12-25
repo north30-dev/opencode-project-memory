@@ -54,6 +54,8 @@ interface SearchInput {
   readonly mode?: unknown
   readonly scope?: unknown
   readonly limit?: unknown
+  readonly compact?: unknown
+  readonly verbose?: unknown
 }
 
 /** 幂等地为指定会话执行记忆注入（已注入或进行中时复用同一个 Promise）。 */
@@ -230,6 +232,16 @@ const plugin = {
               type: "number",
               description: "必填；返回条数上限（正整数，上限 50）",
             },
+            compact: {
+              type: "boolean",
+              description:
+                "可选；true 时每条只返回 `path:line score match`，不输出画像、分组与片段",
+            },
+            verbose: {
+              type: "boolean",
+              description:
+                "可选；true 时输出完整运行画像（阈值/索引更新/chunks/scope/语料范围），默认仅短画像",
+            },
           },
           required: ["query", "limit"],
           additionalProperties: false,
@@ -262,6 +274,11 @@ const plugin = {
           }
           const requestedLimit = Math.floor(input.limit)
           const limit = Math.min(requestedLimit, SEARCH_MAX_LIMIT)
+          for (const field of ["compact", "verbose"] as const) {
+            if (input[field] !== undefined && typeof input[field] !== "boolean") {
+              return { content: `错误：${field} 必须是布尔值` }
+            }
+          }
 
           try {
             const paths = await getPaths(ctx, tool.sessionID, pathCache)
@@ -282,7 +299,10 @@ const plugin = {
               searchDeps,
             )
             log.debug(`memory_search hits=${output.hits.length} degraded=${output.degraded}`)
-            let content = formatSearchResults(output)
+            let content = formatSearchResults(output, {
+              compact: input.compact === true,
+              verbose: input.verbose === true,
+            })
             if (requestedLimit > SEARCH_MAX_LIMIT) {
               content += `\n注意：limit=${requestedLimit} 超过上限，已截断为 ${SEARCH_MAX_LIMIT}；结果数不代表全库匹配总数。`
             }

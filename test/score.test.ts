@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import {
+  ADAPTIVE_THRESHOLD_FLOOR,
   hybridConfidence,
   keywordConfidence,
   resolveAdaptiveThreshold,
+  resolveAdaptiveThresholdDetailed,
   semanticConfidence,
 } from "../src/memory/search/score.ts"
 
@@ -49,5 +51,28 @@ describe("自适应阈值", () => {
     const lowModel = resolveAdaptiveThreshold([0.42, 0.12, 0.1, 0.08])!
     const highModel = resolveAdaptiveThreshold([0.92, 0.62, 0.6, 0.58])!
     expect(highModel).toBeGreaterThan(lowModel)
+  })
+})
+
+describe("自适应阈值绝对地板", () => {
+  test("噪声查询顶分偏低时阈值被地板抬到 0.39 并标记触底", () => {
+    const detailed = resolveAdaptiveThresholdDetailed([0.3344, 0.33, 0.31, 0.28, 0.25])
+    expect(detailed.threshold).toBe(ADAPTIVE_THRESHOLD_FLOOR)
+    expect(detailed.floorApplied).toBe(true)
+  })
+
+  test("单候选低于地板被过滤，高于地板保留", () => {
+    const low = resolveAdaptiveThresholdDetailed([0.3])
+    expect(low.threshold).toBe(ADAPTIVE_THRESHOLD_FLOOR)
+    expect(low.floorApplied).toBe(true)
+    const high = resolveAdaptiveThresholdDetailed([0.45])
+    expect(high.threshold).toBe(0.45)
+    expect(high.floorApplied).toBe(false)
+  })
+
+  test("高分模型显著相关查询的阈值不受地板影响", () => {
+    const detailed = resolveAdaptiveThresholdDetailed([0.72, 0.48, 0.46, 0.45])
+    expect(detailed.threshold).toBeGreaterThan(ADAPTIVE_THRESHOLD_FLOOR)
+    expect(detailed.floorApplied).toBe(false)
   })
 })

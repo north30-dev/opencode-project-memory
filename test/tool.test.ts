@@ -147,8 +147,9 @@ describe("memory_search 工具", () => {
       try {
         const content = await runTool(harness.tools, "search", { query: "deploy", limit: 10 })
         expect(content).toContain("找到 2 条结果（mode=keyword）")
-        expect(content).toContain(join(dir, ".opencode", "memory", "MEMORY.md"))
-        expect(content).toContain(join(dir, ".opencode", "memory", "daily", "2026-12-15.md"))
+        expect(content).toContain("MEMORY.md:")
+        expect(content).toContain("daily/2026-12-15.md:")
+        expect(content).not.toContain(join(dir, ".opencode", "memory"))
 
         const daily = await runTool(harness.tools, "search", {
           query: "deploy",
@@ -244,10 +245,27 @@ describe("memory_search 工具", () => {
           // 未指定 mode 时默认优先 hybrid，并输出运行画像与语料边界。
           const automatic = await runTool(harness.tools, "search", { query: "上线", limit: 10 })
           expect(automatic).toContain("（mode=hybrid）")
-          expect(automatic).toContain("运行画像：")
-          expect(automatic).toContain("model=mock-embed")
-          expect(automatic).toContain("阈值=0.2（手动覆盖）")
-          expect(automatic).toContain("语料范围=MEMORY.md + daily/*.md")
+          expect(automatic).toContain("mode=hybrid | degraded=false | model=mock-embed")
+          expect(automatic).not.toContain("阈值=")
+
+          const verbose = await runTool(harness.tools, "search", {
+            query: "上线",
+            limit: 10,
+            verbose: true,
+          })
+          expect(verbose).toContain("运行画像：")
+          expect(verbose).toContain("model=mock-embed")
+          expect(verbose).toContain("阈值=0.2（手动覆盖）")
+          expect(verbose).toContain("语料范围=MEMORY.md + daily/*.md")
+
+          const compact = await runTool(harness.tools, "search", {
+            query: "上线",
+            limit: 10,
+            compact: true,
+          })
+          expect(compact).toContain("daily/")
+          expect(compact).not.toContain("mode=")
+          expect(compact).not.toContain("   ")
 
           // keyword 零结果时自动切换 hybrid 并说明已切换。
           const switched = await runTool(harness.tools, "search", {
@@ -353,6 +371,9 @@ describe("memory_search 工具", () => {
         expect(
           await runTool(harness.tools, "search", { query: "x", scope: "bad", limit: 10 }),
         ).toContain("scope 无效")
+        expect(
+          await runTool(harness.tools, "search", { query: "x", limit: 10, compact: "yes" }),
+        ).toContain("compact 必须是布尔值")
         expect(await runTool(harness.tools, "search", { query: "x", limit: 0 })).toContain(
           "limit 必填，且必须是正整数",
         )

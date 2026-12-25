@@ -216,6 +216,7 @@ async function runVectorSearch(
     ...baseProfile,
     ...(semantic.threshold === undefined ? {} : { threshold: semantic.threshold }),
     ...(semantic.thresholdMode === undefined ? {} : { thresholdMode: semantic.thresholdMode }),
+    ...(semantic.thresholdFloorApplied ? { thresholdFloorApplied: true } : {}),
   }
 
   if (mode === "semantic") {

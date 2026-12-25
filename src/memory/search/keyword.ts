@@ -121,25 +121,14 @@ function scoreChunk(chunk: MemoryChunk, terms: readonly string[]): number {
   return terms.length > 1 && allMatched ? base * 2 : base
 }
 
-/** 取命中行及其前后各一行作为片段，并过滤 daily 日期标题行。 */
-function buildSnippet(chunk: MemoryChunk, terms: readonly string[]): string {
+/**
+ * 片段默认保留完整 chunk 正文（chunk 已细分到子标题/条目/段落），
+ * 过滤 daily 日期标题行与 chunk 自身的标题前缀；格式化层再统一过滤 `#` 标题并截断到 ~180 字。
+ */
+function buildSnippet(chunk: MemoryChunk): string {
   const lines = chunk.text.split("\n")
-  const matches = (line: string): boolean => {
-    const lower = line.toLowerCase()
-    return terms.some((term) => lower.includes(term))
-  }
-
-  // 优先取正文命中行，避免只有标题命中时片段停在标题上。
-  const bodyIndex = lines.findIndex((line, index) => {
-    if (chunk.heading && index === 0) return false
-    return matches(line)
-  })
-  const hitIndex = bodyIndex === -1 ? Math.max(0, lines.findIndex(matches)) : bodyIndex
-
-  const start = Math.max(0, hitIndex - 1)
-  const end = Math.min(lines.length - 1, hitIndex + 1)
-  return lines
-    .slice(start, end + 1)
+  const body = chunk.heading && lines[0]?.startsWith("#") ? lines.slice(1) : lines
+  return body
     .filter((line) => !DAILY_DATE_HEADING.test(line))
     .join("\n")
     .trim()
@@ -188,7 +177,7 @@ export function keywordSearch(
     tier: exact ? ("exact" as const) : ("keyword" as const),
     keywordScore: score,
     lines: chunk.lines,
-    snippet: buildSnippet(chunk, terms),
+    snippet: buildSnippet(chunk),
     ...(chunk.heading === undefined ? {} : { heading: chunk.heading }),
     ...(chunk.date === undefined ? {} : { date: chunk.date }),
   }))

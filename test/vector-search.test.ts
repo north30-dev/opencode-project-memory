@@ -199,3 +199,22 @@ describe("语义检索自适应阈值与稳定分数", () => {
     )
   })
 })
+
+describe("语义检索绝对地板", () => {
+  test("无关查询噪声顶分低于 0.39 时返回空，不随分布下探", () => {
+    const chunks = [
+      chunk("a", { text: "## a\n恐龙" }),
+      chunk("b", { text: "## b\n量子计算" }),
+      chunk("c", { text: "## c\n其它" }),
+    ]
+    const vectors = new Map([
+      ["a", normalizeVector([0.21, Math.sqrt(1 - 0.21 ** 2)])],
+      ["b", normalizeVector([0.33, Math.sqrt(1 - 0.33 ** 2)])],
+      ["c", normalizeVector([0.25, Math.sqrt(1 - 0.25 ** 2)])],
+    ])
+    const result = semanticSearchWithMeta(chunks, normalizeVector([1, 0]), vectors)
+    expect(result.threshold).toBeCloseTo(0.39)
+    expect(result.thresholdFloorApplied).toBe(true)
+    expect(result.hits).toEqual([])
+  })
+})

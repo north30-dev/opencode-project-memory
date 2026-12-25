@@ -6,6 +6,12 @@
 
 ### Added
 
+- 检索反馈第三轮改进（阈值地板、精简默认输出与可选参数）：
+  - 自适应阈值增加绝对地板 `0.39`（`ADAPTIVE_THRESHOLD_FLOOR`）：噪声查询顶分 0.33 时也不再随分布下探过线；相关查询仍可由自适应抬升；显式 `minScore` 覆盖不受地板影响；触底时 `profile.thresholdFloorApplied=true`。
+  - 路径相对化：记忆根内条目显示 `MEMORY.md` / `daily/YYYY-MM-DD.md`，不再重复绝对前缀。
+  - 运行画像分两档：默认短画像 `mode=... | degraded=... | model=...`；阈值、索引更新、chunks、scope 与语料范围整行仅在 `verbose=true` 或异常（降级/零结果/阈值触底）时输出。
+  - 片段默认过滤标题行、折叠空白并保留约 180 字正文（超出以 `……` 截断），配合 `[小节/日期]` 标签；关键词 snippet 保留完整细分 chunk 正文。
+  - `memory_search` 新增可选 `compact=true`（仅返回 `path:line score=... match=...`）与 `verbose=true`（完整运行画像）；工具 schema 与校验同步。
 - 检索反馈第二轮改进（自适应阈值、默认模式、可读分数、分层与运行画像）：
   - 自适应阈值：`minScore` 改为可选覆盖值，未配置时按候选分数分布确定性计算阈值（`src/memory/search/score.ts`），低分区平坦噪声返回空、明显离群的高相关结果保留；同一输入重复搜索阈值/结果/分数稳定；GUI/TUI 表单默认留空表示自适应，占位文案改为可选覆盖。
   - 默认模式与自动回退：`memory_search` / RPC `search` 未传 `mode` 时配置 embedding 优先 `hybrid`，否则 `keyword`；显式 `keyword` 零结果且配置 embedding 时自动切换 hybrid，输出 `requestedMode="keyword"`、`autoSwitched=true` 与「已自动切换」提示。

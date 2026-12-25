@@ -90,7 +90,7 @@ node scripts/check-gui-bundle.mjs      # GUI bundle 限制检查
 - 注入文本在同一会话内必须逐字节稳定：不得包含时间戳、日期或随机值（保护 KV cache）。只注入静态规则文本 + `MEMORY.md`；每会话快照由 `mtime` 失效。
 - `MEMORY.md` 中的 `##` 标题是契约的一部分：digest = 每段标题 + 首个非空非标题行。不要随意改动该约定。
 - 只约定两个固定文件。不要新增 `IDENTITY.md`、`USER.md`、`notes/` 等。
-- 只提供两个自定义工具：`memory_append`（仅写 daily；`target="memory"` 进入 execute 后明确拒绝，因此枚举里保留 `memory`）与 `memory_search`（关键词检索始终可用；配置 `options.embedding` 后 semantic/hybrid 可用，否则/失败降级关键词；与 RPC `search` 共用 `searchMemory()`；`limit` 必填正整数、上限 50；用户界面/RPC 搜索不传 limit，返回全部命中）。读全文与列目录用内置 Read/Glob。
+- 只提供两个自定义工具：`memory_append`（仅写 daily；`target="memory"` 进入 execute 后明确拒绝，因此枚举里保留 `memory`）与 `memory_search`（关键词检索始终可用；配置 `options.embedding` 后 semantic/hybrid 可用，否则/失败降级关键词；与 RPC `search` 共用 `searchMemory()`；`limit` 必填正整数、上限 50；可选 `compact`/`verbose`；默认短画像、相对路径、约 180 字片段，异常或 verbose 输出完整画像；自适应阈值带绝对地板 0.39；用户界面/RPC 搜索不传 limit，返回全部命中）。读全文与列目录用内置 Read/Glob。
 - 写入只能是追加或原子写（`tmp` + rename）；插件不得删除文件或覆盖已有文件（`/memory-init` 幂等）。向量索引只读写 `.index/`（派生缓存），损坏文件重命名保留现场。
 - 默认无网络、无子进程、不打包嵌入模型/不引入向量库；外部 OpenAI 兼容 embedding 必须显式配置 `options.embedding`，API key 只从 `apiKeyEnv` 环境变量读取，不写日志/不返回客户端/不写入索引，日志与错误不得包含 key、query、记忆正文与请求头。记忆目录被 gitignore，不进 Git。
 - 插件 id 固定为 `project.memory`，用户用 `"-project.memory"` 关闭；id 与包名解耦。

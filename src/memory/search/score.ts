@@ -8,6 +8,13 @@
  * - 同一候选分布与查询输入得到确定性阈值，保证重复搜索稳定。
  */
 
+/**
+ * 自适应阈值的绝对下限（原始余弦分）。
+ * 自适应解决跨模型尺度问题，但会随查询一起下探；地板保证无关查询（噪声分数集中在
+ * 0.2~0.36）仍被拒绝，实测相关查询阈值最低约 0.40，0.39 可切开两者。
+ */
+export const ADAPTIVE_THRESHOLD_FLOOR = 0.39
+
 /** 把数值限制在 [0, 1]；非有限数按 0 处理。 */
 export function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0
@@ -42,22 +49,52 @@ export function hybridConfidence(rrfScore: number, exact: boolean): number {
  *
  * 返回 undefined 表示没有候选分数。
  */
+export interface AdaptiveThresholdResult {
+  readonly threshold?: number
+  /** 自适应结果低于绝对下限、被地板抬升时为 true（供运行画像判断异常）。 */
+  readonly floorApplied: boolean
+}
+
+/** 计算自适应阈值并标记是否触发绝对地板。 */
+export function resolveAdaptiveThresholdDetailed(
+  scores: readonly number[],
+): AdaptiveThresholdResult {
+  if (scores.length === 0) return { floorApplied: false }
+
+  const raw =
+    scores.length === 1
+      ? (scores[0] ?? 0)
+      : (() => {
+          const sorted = [...scores].sort((a, b) => b - a)
+          const top = sorted[0] ?? 0
+          const mid = Math.floor(sorted.length / 2)
+          const median =
+            sorted.length % 2 === 1
+              ? (sorted[mid] ?? 0)
+              : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
+          const mean = scores.reduce((sum, value) => sum + value, 0) / scores.length
+          const variance =
+            scores.reduce((sum, value) => sum + (value - mean) ** 2, 0) / scores.length
+          const std = Math.sqrt(variance)
+          const lift = top - median
+
+          // 低分区的平坦分布（典型噪声）没有明显离群点，宁可返回空也不凑条数。
+          if (scores.length >= 3 && lift < 0.08 && top < 0.5) return top + 1e-6
+
+          return Math.max(median + lift * 0.35, mean + std * 0.5)
+        })()
+
+  // 绝对地板：防止噪声查询因分布整体偏低把门槛一起拉低。
+  if (raw < ADAPTIVE_THRESHOLD_FLOOR) {
+    return { threshold: ADAPTIVE_THRESHOLD_FLOOR, floorApplied: true }
+  }
+  return { threshold: raw, floorApplied: false }
+}
+
+/**
+ * 依据候选分数分布计算自适应阈值并应用绝对地板 `ADAPTIVE_THRESHOLD_FLOOR`。
+ * 返回 undefined 表示没有候选分数。
+ */
 export function resolveAdaptiveThreshold(scores: readonly number[]): number | undefined {
-  if (scores.length === 0) return undefined
-  if (scores.length === 1) return scores[0]
-
-  const sorted = [...scores].sort((a, b) => b - a)
-  const top = sorted[0] ?? 0
-  const mid = Math.floor(sorted.length / 2)
-  const median =
-    sorted.length % 2 === 1 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
-  const mean = scores.reduce((sum, value) => sum + value, 0) / scores.length
-  const variance = scores.reduce((sum, value) => sum + (value - mean) ** 2, 0) / scores.length
-  const std = Math.sqrt(variance)
-  const lift = top - median
-
-  // 低分区的平坦分布（典型噪声）没有明显离群点，宁可返回空也不凑条数。
-  if (scores.length >= 3 && lift < 0.08 && top < 0.5) return top + 1e-6
-
-  return Math.max(median + lift * 0.35, mean + std * 0.5)
+  return resolveAdaptiveThresholdDetailed(scores).threshold
 }
